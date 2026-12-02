@@ -36,6 +36,8 @@ from .layout import Bar
 SKIP = 1.2  # cost of leaving a bar unmatched
 MERGE = 0.5  # extra cost of a 2:1 or 1:2 step
 REST_BAR = 0.05  # cost per empty score bar covered by a multi-bar rest
+HEAD_REACH = 5.0  # interlines above/below the staff where noteheads are counted
+PROFILE_REACH = 2.5  # same, for the ink profile
 NOT_EMPTY = 2.0  # cost per non-empty score bar under a multi-bar rest
 MAX_REST = 60
 PROFILE_WEIGHT = 8.0  # DTW profile distances are ~0.05 (match) to ~0.15 (no match)
@@ -157,10 +159,15 @@ class Fingerprinter:
         if xb - xa < il:
             return Fingerprint(0, (0.0,))
         xm = (x0 + x1) / 2
-        ya = int(max(0, st.y_top(xm) - 2.5 * il))
-        yb = int(min(H, st.y_bottom(xm) + 2.5 * il))
+        up, down = self._reach(page, st, xm)
+        # notes on ledger lines: heads are counted further out than the
+        # profile is taken (text and dynamics there would add noise)
+        ha = int(max(0, st.y_top(xm) - up))
+        hb = int(min(H, st.y_bottom(xm) + down))
+        ya = int(max(0, st.y_top(xm) - min(up, PROFILE_REACH * il)))
+        yb = int(min(H, st.y_bottom(xm) + min(down, PROFILE_REACH * il)))
 
-        n, _, stats, _ = cv2.connectedComponentsWithStats(heads[ya:yb, xa:xb])
+        n, _, stats, _ = cv2.connectedComponentsWithStats(heads[ha:hb, xa:xb])
         count = int(sum(stats[i, cv2.CC_STAT_AREA] >= 0.3 * il * il for i in range(1, n)))
 
         multirest = _has_multirest(ink, st, xa, xb)
@@ -172,6 +179,21 @@ class Fingerprinter:
         # beamed notes have their heads; a multi-bar rest has at most one blob
         # that looks like one (from its number or the bar's thick ends)
         return Fingerprint(count, profile, multirest and count <= 1)
+
+    def _reach(self, page: int, st, x: float) -> tuple[float, float]:
+        """How far above/below the staff its notes may go: up to HEAD_REACH
+        interlines, and never past 45% of the way to a neighbouring staff."""
+        il = st.interline
+        up = down = HEAD_REACH * il
+        for sy in self.doc.page(page).systems:
+            for other in sy.staves:
+                if other is st:
+                    continue
+                if other.y_bottom(x) < st.y_top(x):
+                    up = min(up, 0.45 * (st.y_top(x) - other.y_bottom(x)))
+                elif other.y_top(x) > st.y_bottom(x):
+                    down = min(down, 0.45 * (other.y_top(x) - st.y_bottom(x)))
+        return up, down
 
     def bars(self, bars: list[Bar]) -> Fingerprint:
         """Fingerprint of consecutive bars on one line, taken as one region."""

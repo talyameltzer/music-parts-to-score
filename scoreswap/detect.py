@@ -115,13 +115,17 @@ def find_staves(ink: np.ndarray) -> tuple[list[Staff], float]:
 
 
 def _consistent(cluster, il: float):
-    """Drop pieces that don't fit the staff's overall line (e.g. a group of 5
-    picked one line too high because notes crowd that strip); keep one piece
-    per strip."""
+    """Keep one piece per strip that continues the staff (dropping e.g. a group
+    of 5 picked one line too high because a beam crowds that strip).
+
+    Starting from the piece that best fits the staff's overall line, walk
+    strip by strip both ways, accepting the piece closest to where the staff
+    is heading if it is within 0.4 interline of it (a bit more across strips
+    with no piece). A curved staff drifts gradually and is followed; a wrong piece
+    jumps by a whole line and is not."""
     xs = np.array([p[0] for p in cluster])
     cs = np.array([(p[1] + p[2]) / 2 for p in cluster])
     if len(set(xs)) >= 3:
-        # robust straight-line fit of centre vs x (Theil-Sen style median slope)
         slopes = [
             (cs[j] - cs[i]) / (xs[j] - xs[i])
             for i in range(len(xs)) for j in range(i + 1, len(xs)) if xs[j] != xs[i]
@@ -131,11 +135,24 @@ def _consistent(cluster, il: float):
         resid = np.abs(cs - (a + b * xs))
     else:
         resid = np.abs(cs - np.median(cs))
-    by_x: dict[float, tuple[float, tuple]] = {}
-    for p, r in zip(cluster, resid):
-        if r < 0.5 * il and (p[0] not in by_x or r < by_x[p[0]][0]):
-            by_x[p[0]] = (r, p)
-    return [by_x[x][1] for x in sorted(by_x)]
+    strips = sorted(set(xs))
+    step = float(np.min(np.diff(strips))) if len(strips) > 1 else 1.0
+    seed = int(np.argmin(resid))
+    kept = {xs[seed]: cluster[seed]}
+    for direction in (1, -1):
+        last_x, last_c, slope = xs[seed], cs[seed], b
+        for x in (strips if direction == 1 else strips[::-1]):
+            if (x - xs[seed]) * direction <= 0:
+                continue
+            guess = last_c + slope * (x - last_x)  # where the staff is heading
+            idx = [i for i in range(len(cluster)) if xs[i] == x]
+            i = min(idx, key=lambda i: abs(cs[i] - guess))
+            skipped = abs(x - last_x) / step - 1
+            if abs(cs[i] - guess) < (0.4 + 0.15 * skipped) * il:
+                kept[x] = cluster[i]
+                slope = 0.5 * slope + 0.5 * (cs[i] - last_c) / (x - last_x)
+                last_x, last_c = x, cs[i]
+    return [kept[x] for x in sorted(kept)]
 
 
 def _line_paths(hmask: np.ndarray, track, W: int) -> np.ndarray:
@@ -150,13 +167,16 @@ def _line_paths(hmask: np.ndarray, track, W: int) -> np.ndarray:
     ys = np.array([t + (b - t) * j / 4 for j in range(5)])
     H = hmask.shape[0]
 
+    gaps = np.diff(ys[:, int(xs[-1])])
+    reach = max(2, int(0.15 * float(np.median(gaps)))) if gaps.size else 2
+
     def trace(start: int, stop: int, step: int) -> None:
         y = ys[:, start].copy()
         for x in range(start, stop, step):
             shifts = np.full(5, np.nan)
             for j in range(5):
                 yi = int(round(y[j]))
-                lo, hi = max(0, yi - 2), min(H, yi + 3)
+                lo, hi = max(0, yi - reach), min(H, yi + reach + 1)
                 hits = np.flatnonzero(hmask[lo:hi, x])
                 if hits.size:
                     shifts[j] = lo + hits[np.argmin(np.abs(lo + hits - y[j]))] - y[j]
@@ -166,7 +186,7 @@ def _line_paths(hmask: np.ndarray, track, W: int) -> np.ndarray:
                 # the staff wider towards one side); a missing line moves
                 # with the others
                 shifts[~found] = np.median(shifts[found])
-                y += 0.3 * shifts
+                y += 0.5 * shifts
             ys[:, x] = y
 
     trace(int(xs[-1]), W, 1)

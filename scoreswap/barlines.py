@@ -55,11 +55,41 @@ def regroup_systems(pages: list[Page], n: int) -> tuple[list[Page], list[str]]:
 
 # ------------------------------------------------------------ multi-staff test
 
-def filter_by_system(pages: list[Page]) -> list[Page]:
+def _stem_end_head(ink: np.ndarray, heads: np.ndarray, staves: list[Staff], k: int,
+                   x0: float, x1: float) -> bool:
+    """Is the stroke at [x0, x1] on staff k a stem? Follow it beyond the staff
+    both ways; a stem ends at a notehead before reaching the next staff, a
+    barline either stops at the staff or runs on into the next staff."""
+    st = staves[k]
+    il = st.interline
+    H, W = ink.shape
+    xc = (x0 + x1) / 2
+    xa, xb = max(0, int(x0) - 1), min(W, int(x1) + 2)
+    lim_up = staves[k - 1].y_bottom(xc) if k > 0 else st.y_top(xc) - 6 * il
+    lim_dn = staves[k + 1].y_top(xc) if k + 1 < len(staves) else st.y_bottom(xc) + 6 * il
+    w = int(1.1 * il)
+    for y, step, lim in ((int(st.y_top(xc)), -1, lim_up), (int(st.y_bottom(xc)), 1, lim_dn)):
+        while 0 < y < H - 1 and ink[y + step, xa:xb].any() and abs(y - lim) > 0.5 * il:
+            y += step
+        if abs(y - lim) <= 0.5 * il:
+            continue  # runs into the neighbouring staff: a system barline
+        box = heads[max(0, int(y - il)):min(H, int(y + il)), max(0, xa - w):min(W, xb + w)]
+        if box.size and box.any():
+            return True
+    return False
+
+
+def filter_by_system(pages: list[Page], images: dict[int, np.ndarray] | None = None) -> list[Page]:
     """Keep barlines that line up on most staves of their system, and give
-    every staff of the system the same set."""
+    every staff of the system the same set. With the page images, also drop
+    clusters that are stems on two or more staves: notes played together
+    have stems at the same x on every staff."""
     out = []
     for p in pages:
+        ink = heads = None
+        if images is not None:
+            ink = _ink(images[p.number])
+            heads = _noteheads(ink, p.systems[0].staves[0].interline)
         systems = []
         for s in p.systems:
             n = len(s.staves)
@@ -80,7 +110,13 @@ def filter_by_system(pages: list[Page]) -> list[Page]:
                     j += 1
                 cluster = cands[i : j + 1]
                 if len({k for _, _, k in cluster}) >= need:
-                    kept.append((min(c[0] for c in cluster), max(c[1] for c in cluster)))
+                    x0 = min(c[0] for c in cluster)
+                    x1 = max(c[1] for c in cluster)
+                    stems = 0 if ink is None else sum(
+                        _stem_end_head(ink, heads, s.staves, k, x0, x1) for k in range(n)
+                    )
+                    if stems < 2:
+                        kept.append((x0, x1))
                 i = j + 1
             systems.append(System([replace(st, barlines=list(kept)) for st in s.staves]))
         out.append(Page(p.number, systems))

@@ -15,7 +15,7 @@ from .detect import detect_page, header_stops
 from .layout import Bar, Page, Staff, System, staff_sequence
 from .prepare import prepare
 
-LAYOUT_VERSION = 10  # bump when detection changes, to invalidate caches
+LAYOUT_VERSION = 14  # bump when detection changes, to invalidate caches
 
 
 class Document:
@@ -61,7 +61,7 @@ class Document:
         pages = [detect_page(img, n) for n, img in self._images.items()]
         n = self._n or B.common_staff_count(pages)
         pages, self.warnings = B.regroup_systems(pages, n)
-        pages = B.filter_by_image(pages, self._images) if n == 1 else B.filter_by_system(pages)
+        pages = B.filter_by_image(pages, self._images) if n == 1 else B.filter_by_system(pages, self._images)
         for p in pages:
             header_stops(self._images[p.number], p)
         cache.write_text(json.dumps({
