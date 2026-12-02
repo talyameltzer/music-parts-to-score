@@ -90,15 +90,23 @@ def find_staves(ink: np.ndarray) -> tuple[list[Staff], float]:
         if len({p[0] for p in t}) >= 3:
             tracks.append(t)
 
+    # for following lines to their ends: shorter runs, so lines that slope
+    # (curved or photographed pages) survive; 4 of 5 lines must agree
+    lmask = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((1, max(9, int(1.5 * il))), np.uint8))
     staves = []
     for t in tracks:
         xs = [p[0] for p in t]
-        left, right = _extent(hmask, t, il, W)
-        xs_full = [left] + [x for x in xs if left < x < right] + [right]
-        tops = np.interp(xs_full, xs, [p[1] for p in t])
-        bots = np.interp(xs_full, xs, [p[2] for p in t])
+        paths = _line_paths(lmask, t, W)
+        left, right = _extent(lmask, paths, il, W)
+        step = 2 * il  # beyond the strips the lines may curve: sample densely
+        xs_full = sorted(
+            {left, right}
+            | {x for x in xs if left < x < right}
+            | {float(x) for x in np.arange(xs[-1] + step, right, step)}
+            | {float(x) for x in np.arange(xs[0] - step, left, -step)}
+        )
         lines = [
-            [(float(x), float(tp + (bt - tp) * j / 4)) for x, tp, bt in zip(xs_full, tops, bots)]
+            [(float(x), float(paths[j, int(round(x))])) for x in xs_full]
             for j in range(5)
         ]
         staves.append(Staff(lines=lines, left=float(left), right=float(right), interline=il))
@@ -130,16 +138,49 @@ def _consistent(cluster, il: float):
     return [by_x[x][1] for x in sorted(by_x)]
 
 
-def _extent(hmask: np.ndarray, track, il: float, W: int) -> tuple[float, float]:
-    """Left/right end of a staff: columns where at least 4 of the 5 lines have ink."""
-    xs = [p[0] for p in track]
+def _line_paths(hmask: np.ndarray, track, W: int) -> np.ndarray:
+    """y of each of the 5 lines at every column (5 x W). Between the strips
+    where the staff was found, interpolated; beyond them, traced along the
+    ink, so a staff that curves near the page edge is followed to its end."""
+    xs = np.array([p[0] for p in track], float)
+    tops = np.array([p[1] for p in track], float)
+    bots = np.array([p[2] for p in track], float)
     cols = np.arange(W)
-    tops = np.interp(cols, xs, [p[1] for p in track])
-    bots = np.interp(cols, xs, [p[2] for p in track])
+    t, b = np.interp(cols, xs, tops), np.interp(cols, xs, bots)
+    ys = np.array([t + (b - t) * j / 4 for j in range(5)])
+    H = hmask.shape[0]
+
+    def trace(start: int, stop: int, step: int) -> None:
+        y = ys[:, start].copy()
+        for x in range(start, stop, step):
+            shifts = np.full(5, np.nan)
+            for j in range(5):
+                yi = int(round(y[j]))
+                lo, hi = max(0, yi - 2), min(H, yi + 3)
+                hits = np.flatnonzero(hmask[lo:hi, x])
+                if hits.size:
+                    shifts[j] = lo + hits[np.argmin(np.abs(lo + hits - y[j]))] - y[j]
+            found = ~np.isnan(shifts)
+            if found.sum() >= 3:
+                # each line follows its own ink (a photographed page can make
+                # the staff wider towards one side); a missing line moves
+                # with the others
+                shifts[~found] = np.median(shifts[found])
+                y += 0.3 * shifts
+            ys[:, x] = y
+
+    trace(int(xs[-1]), W, 1)
+    trace(int(xs[0]), -1, -1)
+    return ys
+
+
+def _extent(hmask: np.ndarray, paths: np.ndarray, il: float, W: int) -> tuple[float, float]:
+    """Left/right end of a staff: columns where at least 4 of the 5 lines have ink."""
+    cols = np.arange(W)
     H = hmask.shape[0]
     count = np.zeros(W, int)
     for j in range(5):
-        ys = np.round(tops + (bots - tops) * j / 4).astype(int)
+        ys = np.round(paths[j]).astype(int)
         hit = np.zeros(W, bool)
         for dy in (-2, -1, 0, 1, 2):
             yy = np.clip(ys + dy, 0, H - 1)
@@ -160,7 +201,7 @@ def _extent(hmask: np.ndarray, track, il: float, W: int) -> tuple[float, float]:
     if start is not None:
         runs.append((start, last))
     if not runs:
-        return float(xs[0]), float(xs[-1])
+        return 0.0, float(W - 1)
     a, b = max(runs, key=lambda r: r[1] - r[0])
     return float(a), float(b)
 

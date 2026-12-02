@@ -106,6 +106,9 @@ def count_distance(a: Fingerprint, b: Fingerprint) -> float:
 
 
 def full_distance(a: Fingerprint, b: Fingerprint) -> float:
+    if a.empty and b.empty:
+        # a rest is a rest, whatever it looks like (whole rest, "1" over a bar)
+        return 2 * REST_BAR
     return 0.5 * count_distance(a, b) + PROFILE_WEIGHT * _dtw(np.array(a.profile), np.array(b.profile))
 
 
