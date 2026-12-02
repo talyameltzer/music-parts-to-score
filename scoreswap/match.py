@@ -80,7 +80,7 @@ def _has_multirest(ink: np.ndarray, st, xa: int, xb: int) -> bool:
     lines would remove it too). The kernel is taller than a staff line."""
     il = st.interline
     xm = (xa + xb) / 2
-    ya, yb = int(st.y_top(xm) + 1.0 * il), int(st.y_bottom(xm) - 1.0 * il)
+    ya, yb = int(st.y_top(xm) + 1.0 * il), int(st.y_bottom(xm) + 0.3 * il)
     band = ink[ya:yb, xa:xb]
     if band.size == 0:
         return False
@@ -88,12 +88,32 @@ def _has_multirest(ink: np.ndarray, st, xa: int, xb: int) -> bool:
     thick = max(int(0.45 * il), int(1.8 * _line_thickness(ink, st, xa, xb)) + 1)
     kernel = np.ones((max(3, thick), max(5, int(2.5 * il))), np.uint8)
     opened = cv2.morphologyEx(band, cv2.MORPH_OPEN, kernel)
-    rows = np.flatnonzero(opened.any(axis=1))
-    if rows.size == 0:
+    # level (a beam is usually slanted), with end strokes (a staff line
+    # thickened by a tie has none). Engravers put it on the middle line or lower.
+    n, _, stats, cents = cv2.connectedComponentsWithStats(opened)
+    H = ink.shape[0]
+
+    def end_stroke(x: int, yc: int) -> bool:
+        # a vertical stroke through the bar's end, over 1.4 interlines tall
+        for xx in range(max(0, x - 3), min(ink.shape[1], x + 4)):
+            a = b = yc
+            while a > 0 and ink[a - 1, xx]:
+                a -= 1
+            while b < H - 1 and ink[b + 1, xx]:
+                b += 1
+            if 1.4 * il <= b - a + 1 <= 3.5 * il:
+                return True
         return False
-    # centred on the middle line (a beam can be anywhere, and is usually slanted)
-    middle = (st.y_top(xm) + st.y_bottom(xm)) / 2 - ya
-    return abs(rows.mean() - middle) < 0.35 * il
+
+    for i in range(1, n):
+        x, y, w, h, _ = stats[i]
+        if h > 0.9 * il:
+            continue
+        yc = int(ya + cents[i][1])
+        # the "H" shape: thick bar with short vertical strokes at both ends
+        if end_stroke(xa + x, yc) and end_stroke(xa + x + w - 1, yc):
+            return True
+    return False
 
 
 def _dtw(a: np.ndarray, b: np.ndarray) -> float:

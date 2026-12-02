@@ -90,7 +90,7 @@ def bars_of_staff(page: int, system: int, staff_idx: int, staff: Staff) -> list[
         edges.append((staff.right, staff.right))
     bars = []
     for i, ((_, a), (b, _)) in enumerate(zip(edges, edges[1:])):
-        if b - a < 1.0 * il:  # sliver between barlines, not a bar
+        if b - a < 2.5 * il:  # double barline or repeat sign, not a bar
             continue
         bars.append(Bar(page, system, staff_idx, len(bars), a, b, line_start=not bars))
     return bars
