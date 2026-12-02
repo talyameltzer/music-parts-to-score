@@ -286,11 +286,25 @@ def detect_page(gray: np.ndarray, number: int) -> Page:
 
 # ------------------------------------------------------------ header
 
-def header_stops(gray: np.ndarray, page: Page) -> None:
-    """Estimate where each line-start header (clef, key, time) ends.
+def _ink_runs(occupied: np.ndarray, min_gap: int) -> list[tuple[int, int]]:
+    """Column runs of ink [a, b), joining runs separated by fewer than min_gap columns."""
+    runs: list[list[int]] = []
+    for x in np.flatnonzero(occupied):
+        if runs and x - runs[-1][1] < min_gap:
+            runs[-1][1] = x + 1
+        else:
+            runs.append([x, x + 1])
+    return [tuple(r) for r in runs]
 
-    The header is a few glyphs separated by small gaps. It ends before the
-    first notehead, and at the first clear horizontal gap after the clef.
+
+def header_stops(gray: np.ndarray, page: Page) -> None:
+    """Estimate where each line-start header (clef and key signature) ends.
+
+    The header is the clef, then the glyphs right after it that look like
+    accidentals: each has a short upright stroke (1.5 to 4.2 interlines) and
+    no notehead. A rest, a time signature or a note ends it: a rest and the
+    digits have no such stroke, a note has a head and a longer stem. (A time
+    signature is left with the music: it belongs to its bar.)
     """
     from .barlines import _noteheads, _without_staff_lines
 
@@ -303,20 +317,39 @@ def header_stops(gray: np.ndarray, page: Page) -> None:
             x0 = int(st.left)
             first_bar = min([b[0] for b in st.barlines if b[0] > st.left + 3 * il] or [st.right])
             limit = int(min(first_bar, st.left + 14 * il))
-            yt, yb = int(st.top - 2 * il), int(st.bottom + 2 * il)
-            band = nolines[max(0, yt):yb, x0:limit]
-            hband = heads[int(st.top - 1.5 * il):int(st.bottom + 1.5 * il), x0:limit]
-            head_cols = np.flatnonzero(hband.any(axis=0))
-            stop = limit
-            if head_cols.size:
-                stop = min(stop, x0 + int(head_cols[0] - 0.8 * il))
-            # first gap >= 1 interline after the clef (clef is ~3 interlines wide)
-            occupied = band.any(axis=0)
-            start = int(3.0 * il)
-            run = 0
-            for i in range(start, len(occupied)):
-                run = run + 1 if not occupied[i] else 0
-                if run >= il:
-                    stop = min(stop, x0 + i - run + 1 + int(0.3 * il))
+            # key signatures reach ~1.5 interlines above the staff, ~1 below
+            yt, yb = max(0, int(st.top - 1.5 * il)), int(st.bottom + 1.0 * il)
+            band = nolines[yt:yb, x0:limit].copy()
+            if band.size == 0:
+                st.header_stop = float(st.left + 2.5 * il)
+                continue
+            # ignore specks (scan dust, dots)
+            n, lab, stats, _ = cv2.connectedComponentsWithStats(band)
+            small = np.flatnonzero(stats[:, cv2.CC_STAT_AREA] < 0.1 * il * il)
+            band[np.isin(lab, small[small > 0])] = 0
+            hcols = heads[yt:yb, x0:limit].any(axis=0)
+            # upright strokes of accidental length (not stems, not barlines),
+            # on the raw ink: removing staff lines cuts strokes at every line
+            # (taller than the band: a high sharp reaches ~2.5 interlines up)
+            raw = ink[max(0, int(st.top - 3 * il)):int(st.bottom + 1.5 * il), x0:limit]
+            up = cv2.morphologyEx(raw, cv2.MORPH_OPEN, np.ones((max(3, int(1.5 * il)), 1), np.uint8))
+            longer = cv2.morphologyEx(raw, cv2.MORPH_OPEN, np.ones((max(4, int(4.2 * il)), 1), np.uint8))
+            acc_cols = (up & (1 - cv2.dilate(longer, np.ones((1, 3), np.uint8)))).any(axis=0)
+
+            runs = _ink_runs(band.any(axis=0), max(1, int(0.15 * il)))
+            if not runs:
+                st.header_stop = float(st.left + 2.5 * il)
+                continue
+            # the clef: the first run(s), at least 2 interlines wide together
+            k, end = 0, runs[0][1]
+            while end < 2.0 * il and k + 1 < len(runs):
+                k += 1
+                end = runs[k][1]
+            nxt = None
+            for a, b in runs[k + 1:]:
+                if a - end > 1.5 * il or hcols[a:b].any() or not acc_cols[a:b].any():
+                    nxt = a
                     break
-            st.header_stop = float(max(st.left + 2.5 * il, stop))
+                end = b
+            stop = end + (0.3 * il if nxt is None else min(0.3 * il, (nxt - end) / 2))
+            st.header_stop = float(max(st.left + 2.5 * il, x0 + stop))
