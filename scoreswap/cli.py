@@ -17,6 +17,7 @@ from pathlib import Path
 import cv2
 import pymupdf
 
+from .cleanup import erase_label, remove_stamps
 from .compose import compose
 from .document import Document
 from .match import match_part
@@ -55,6 +56,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--staves", type=int, help="staves per score system. Default: detected")
     ap.add_argument("--out", type=Path, help="output PDF (default: <score>_scoreswap.pdf)")
     ap.add_argument("--work", type=Path, help="folder for intermediate files")
+    ap.add_argument("--label", choices=["keep", "first-line", "erase"], default="keep",
+                    help="instrument name left of the replaced staff: keep it, keep only its first line "
+                    "(drops e.g. '(written in C)'), or erase it. Default: keep")
+    ap.add_argument("--keep-stamps", action="store_true",
+                    help="don't remove marks repeated in a corner of most pages (scanner-app watermarks)")
     args = ap.parse_args(argv)
 
     out = args.out or args.score.with_name(args.score.stem + "_scoreswap.pdf")
@@ -77,6 +83,11 @@ def main(argv: list[str] | None = None) -> int:
 
     print("composing...")
     pages, actions = compose(score, part, al)
+    if args.label != "keep":
+        print(f"  label: {erase_label(pages, score, al.staff, args.label)} line(s) erased")
+    if not args.keep_stamps:
+        for stamp in remove_stamps(pages, score):
+            print(f"  removed a repeated mark ({stamp.corner}) from {len(stamp.pages)} pages")
     write_pdf(pages, out)
     review = out.with_name(out.stem + "_review.html")
     build_review(score, part, al, pages, actions, ranked, review, f"scoreswap: {args.part.stem} into {args.score.stem}")

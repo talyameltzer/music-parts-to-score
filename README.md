@@ -39,6 +39,8 @@ Options:
 | `--staff N` | the part's staff in each score system (1 = top). Default: found automatically, by trying every staff and keeping the one whose bars match the part best |
 | `--staves N` | staves per score system. Default: detected |
 | `--work DIR` | folder for intermediate files (cached; reruns are faster) |
+| `--label MODE` | the instrument name left of the replaced staff: `keep` (default), `first-line` (keep the name, drop lines under it such as "(écrit en ut)" / "in C"), or `erase` |
+| `--keep-stamps` | by default, marks repeated at the same place in a corner of most pages (a scanning app's watermark) are removed; this keeps them |
 
 ## How it works
 
@@ -58,7 +60,9 @@ Options:
    with what's above and below the staff up to halfway to the neighbouring
    staves. At a score line start, the part's clef and key signature go in front.
    Rest bars are left alone.
-5. **review**: the HTML page described above.
+5. **clean up**: optionally the replaced staff's label (`--label`), and
+   repeated corner marks. Only marks away from the music are touched.
+6. **review**: the HTML page described above.
 
 Code: `scoreswap/` (`prepare`, `detect`, `barlines`, `layout`, `document`,
 `match`, `compose`, `review`, `cli`). `scoreswap/audiveris.py` can read
