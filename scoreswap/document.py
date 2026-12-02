@@ -15,7 +15,7 @@ from .detect import detect_page, header_stops, smooth_header_stops
 from .layout import Bar, Page, Staff, System, staff_sequence
 from .prepare import prepare
 
-LAYOUT_VERSION = 21  # bump when detection changes, to invalidate caches
+LAYOUT_VERSION = 22  # bump when detection changes, to invalidate caches
 
 
 class Document:

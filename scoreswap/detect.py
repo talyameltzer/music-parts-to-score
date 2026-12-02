@@ -3,7 +3,8 @@
 1. Staff lines: long horizontal ink runs. The page is cut into vertical
    strips; in each strip, groups of 5 evenly spaced line rows are staff
    pieces. Pieces are linked strip to strip into staves, so slightly curved
-   or rotated scans are followed.
+   or rotated scans are followed. Up to two staff sizes per page are found
+   (a solo staff printed smaller above the piano).
 2. Systems: consecutive staves joined by a vertical stroke across the gap
    between them (system line at the left, or barlines) belong together.
 3. Barline candidates: thin vertical strokes covering a staff from its top to
@@ -35,15 +36,34 @@ def _peaks(profile: np.ndarray, threshold: float) -> list[float]:
     return [float(g.mean()) for g in np.split(rows, splits)]
 
 
-def _interline(strip_peaks: list[list[float]]) -> float:
+def _interlines(strip_peaks: list[list[float]]) -> list[float]:
+    """Staff line spacings on the page: the dominant one first, then a second
+    one if enough line pairs have it (a score may print the solo instrument's
+    staff smaller than the piano's)."""
     diffs = np.concatenate([np.diff(p) for p in strip_peaks if len(p) > 1] or [np.array([])])
     diffs = diffs[(diffs > 4) & (diffs < 80)]
     if diffs.size == 0:
         raise ValueError("no staff lines found")
-    hist = np.bincount(np.round(diffs).astype(int))
-    mode = int(np.argmax(hist))
-    near = diffs[np.abs(diffs - mode) <= 0.2 * mode]
-    return float(np.median(near))
+    out: list[float] = []
+    support: list[int] = []
+    rest = diffs
+    for _ in range(2):
+        if rest.size == 0:
+            break
+        hist = np.bincount(np.round(rest).astype(int))
+        mode = int(np.argmax(hist))
+        near = rest[np.abs(rest - mode) <= 0.2 * mode]
+        if out and len(near) < max(20, 0.1 * support[0]):
+            break
+        out.append(float(np.median(near)))
+        support.append(len(near))
+        # drop this spacing and its double (a line missed in a strip)
+        rest = rest[(np.abs(rest - mode) > 0.2 * mode) & (np.abs(rest - 2 * mode) > 0.2 * mode)]
+    return out
+
+
+def _interline(strip_peaks: list[list[float]]) -> float:
+    return _interlines(strip_peaks)[0]
 
 
 def _staff_pieces(peaks: list[float], il: float) -> list[tuple[float, float]]:
@@ -60,6 +80,7 @@ def _staff_pieces(peaks: list[float], il: float) -> list[tuple[float, float]]:
 
 
 def find_staves(ink: np.ndarray) -> tuple[list[Staff], float]:
+    """Staves of every size on the page; returns them and the dominant interline."""
     H, W = ink.shape
     hmask = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((1, max(30, W // 40)), np.uint8))
     sw = W // N_STRIPS
@@ -67,8 +88,26 @@ def find_staves(ink: np.ndarray) -> tuple[list[Staff], float]:
     for k in range(N_STRIPS):
         prof = hmask[:, k * sw:(k + 1) * sw].sum(axis=1)
         strips.append(_peaks(prof, 0.5 * sw))
-    il = _interline(strips)
+    sizes = _interlines(strips)
+    found: list[tuple[Staff, int]] = []
+    for n, il in enumerate(sizes):
+        for st, strips_hit in _staves_of_size(ink, strips, sw, il):
+            # a second size must look like a real staff: across most of the page
+            if n > 0 and st.right - st.left < 0.5 * W:
+                continue
+            found.append((st, strips_hit))
+    # where staves of two sizes overlap, keep the one found in more strips
+    found.sort(key=lambda f: -f[1])
+    staves: list[Staff] = []
+    for st, _ in found:
+        if all(st.bottom < o.top - 0.5 * o.interline or st.top > o.bottom + 0.5 * o.interline for o in staves):
+            staves.append(st)
+    staves.sort(key=lambda s: s.top)
+    return staves, sizes[0]
 
+
+def _staves_of_size(ink: np.ndarray, strips: list[list[float]], sw: int, il: float) -> list[tuple[Staff, int]]:
+    H, W = ink.shape
     # Group pieces into staves by their height on the page. Staves are always
     # several interlines apart, while a (deskewed) staff drifts by far less.
     pieces = [
@@ -109,9 +148,8 @@ def find_staves(ink: np.ndarray) -> tuple[list[Staff], float]:
             [(float(x), float(paths[j, int(round(x))])) for x in xs_full]
             for j in range(5)
         ]
-        staves.append(Staff(lines=lines, left=float(left), right=float(right), interline=il))
-    staves.sort(key=lambda s: s.top)
-    return staves, il
+        staves.append((Staff(lines=lines, left=float(left), right=float(right), interline=il), len(t)))
+    return staves
 
 
 def _consistent(cluster, il: float):
@@ -370,9 +408,10 @@ def smooth_header_stops(pages: list[Page], window: int = 5, tolerance: float = 1
     taken in, or a key signature cut through) is replaced by that median. A
     real key change at a movement start survives: the following lines agree
     with it."""
-    if not pages or not pages[0].systems:
+    counts = [len(s.staves) for p in pages for s in p.systems]
+    if not counts:
         return
-    for k in range(max(len(s.staves) for p in pages for s in p.systems)):
+    for k in range(max(counts)):
         seq = [s.staves[k] for p in pages for s in p.systems if k < len(s.staves)]
         widths = [(st.header_stop - st.left) / st.interline if st.header_stop else None for st in seq]
         for i, st in enumerate(seq):

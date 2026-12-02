@@ -4,9 +4,8 @@ __pycache__/
 *.egg-info/
 work/
 
-# input scans stay local (copyrighted material)
-chailley/
-*.pdf
-
-# generated results
+# scans and results stay local (copyrighted material)
+input/
 output/
+ground_truth/
+*.pdf

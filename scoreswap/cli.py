@@ -3,14 +3,16 @@
     scoreswap --score SCORE.pdf --part PART.pdf [--staff N] [--out OUT.pdf]
 
 Writes OUT.pdf (the score with the part's bars on its staff) and
-OUT_review.html (what to check). Intermediate files go to --work
-(default: a "scoreswap_work" folder next to OUT.pdf) and are reused on
+OUT_review.html (what to check), and OUT_run.json (the inputs and
+options, for scripts/promote.py). Intermediate files go to --work
+(default: an "OUT_work" folder next to OUT.pdf) and are reused on
 later runs.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -64,7 +66,7 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     out = args.out or args.score.with_name(args.score.stem + "_scoreswap.pdf")
-    work = args.work or out.parent / "scoreswap_work"
+    work = args.work or out.with_name(out.stem + "_work")
     score = Document(args.score, work / "score", staves_per_system=args.staves)
     part = Document(args.part, work / "part", staves_per_system=1)
 
@@ -91,9 +93,28 @@ def main(argv: list[str] | None = None) -> int:
     write_pdf(pages, out)
     review = out.with_name(out.stem + "_review.html")
     build_review(score, part, al, pages, actions, ranked, review, f"scoreswap: {args.part.stem} into {args.score.stem}")
+    run = out.with_name(out.stem + "_run.json")
+    run.write_text(json.dumps({
+        "score": str(args.score.resolve()), "part": str(args.part.resolve()),
+        "options": options(args),
+    }, indent=2, ensure_ascii=False))
     print(f"wrote {out}")
     print(f"wrote {review}")
     return 0
+
+
+def options(args: argparse.Namespace) -> list[str]:
+    """The options that change the result, to rerun it the same way."""
+    out = []
+    if args.staff:
+        out += ["--staff", str(args.staff)]
+    if args.staves:
+        out += ["--staves", str(args.staves)]
+    if args.label != "keep":
+        out += ["--label", args.label]
+    if args.keep_stamps:
+        out.append("--keep-stamps")
+    return out
 
 
 if __name__ == "__main__":

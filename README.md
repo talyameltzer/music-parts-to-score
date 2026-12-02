@@ -31,6 +31,8 @@ Writes:
 - `score_clarinet_review.html`: open in a browser. Lists the places the
   program is unsure about (score bar before, part bar used, score bar after),
   then every page before/after. **Check these places**; the rest is usually right.
+- `score_clarinet_run.json`: the inputs and options used (for `scripts/promote.py`)
+- `score_clarinet_work/`: intermediate files, reused on reruns
 
 Options:
 
@@ -38,7 +40,7 @@ Options:
 |---|---|
 | `--staff N` | the part's staff in each score system (1 = top). Default: found automatically, by trying every staff and keeping the one whose bars match the part best |
 | `--staves N` | staves per score system. Default: detected |
-| `--work DIR` | folder for intermediate files (cached; reruns are faster) |
+| `--work DIR` | folder for intermediate files (cached; reruns are faster). Default: `OUT_work` next to the output |
 | `--label MODE` | the instrument name left of the replaced staff: `keep` (default), `first-line` (keep the name, drop lines under it such as "(écrit en ut)" / "in C"), or `erase` |
 | `--keep-stamps` | by default, marks repeated at the same place in a corner of most pages (a scanning app's watermark) are removed; this keeps them |
 
@@ -70,10 +72,36 @@ layout from an [Audiveris](https://github.com/Audiveris/audiveris) project
 instead (not used by default). `scoreswap/notation/` is an earlier experiment:
 OMR into editable MusicXML via Audiveris (optional extra: `pip install -e .[notation]`).
 
+## Folders and regression checks
+
+All three are kept out of git (the scans are copyrighted):
+
+| folder | holds |
+|---|---|
+| `input/<piece>/` | score and part PDFs being worked on |
+| `output/<piece>/` | results not yet confirmed, good or not |
+| `ground_truth/<piece>/` | `input/`, `output/` and `case.json` of a result a person proof-read and confirmed |
+
+When a result is confirmed as perfect:
+
+```
+.venv/bin/python scripts/promote.py output/<piece>/<name>.pdf --note "what was checked"
+```
+
+After any code change, check that confirmed results are still produced
+exactly (reruns every case into `output/ground_truth_check/`, compares
+page by page, saves images of changed pages):
+
+```
+.venv/bin/python scripts/check_ground_truth.py
+```
+
 ## Limits (version 0.1)
 
 - Printed / engraved music. Handwritten scores are untested.
-- Single-staff parts (not piano, harp).
+- Single-staff parts (not piano, harp). The score may have multi-staff
+  instruments, and the part's staff may be printed smaller than the others
+  (up to two staff sizes per page).
 - Every score system must show the part's staff (no "hidden empty staves").
 - Text near the part's staff (tempo marks, rehearsal letters, cue names)
   comes along with the bar.

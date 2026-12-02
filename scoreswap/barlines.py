@@ -86,10 +86,20 @@ def filter_by_system(pages: list[Page], images: dict[int, np.ndarray] | None = N
     have stems at the same x on every staff."""
     out = []
     for p in pages:
-        ink = heads = None
+        if not p.systems:  # title page, blank page
+            out.append(p)
+            continue
+        ink = None
+        heads_by_size: dict[int, np.ndarray] = {}
         if images is not None:
             ink = _ink(images[p.number])
-            heads = _noteheads(ink, p.systems[0].staves[0].interline)
+
+        def heads_for(st: Staff) -> np.ndarray:
+            key = int(round(st.interline))  # staves may differ in size
+            if key not in heads_by_size:
+                heads_by_size[key] = _noteheads(ink, st.interline)
+            return heads_by_size[key]
+
         systems = []
         for s in p.systems:
             n = len(s.staves)
@@ -113,7 +123,7 @@ def filter_by_system(pages: list[Page], images: dict[int, np.ndarray] | None = N
                     x0 = min(c[0] for c in cluster)
                     x1 = max(c[1] for c in cluster)
                     stems = 0 if ink is None else sum(
-                        _stem_end_head(ink, heads, s.staves, k, x0, x1) for k in range(n)
+                        _stem_end_head(ink, heads_for(s.staves[k]), s.staves, k, x0, x1) for k in range(n)
                     )
                     if stems < 2:
                         kept.append((x0, x1))

@@ -159,13 +159,14 @@ class Fingerprinter:
 
     def __init__(self, doc: Document):
         self.doc = doc
-        self._masks: dict[int, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
+        self._masks: dict[tuple[int, int], tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
 
     def masks(self, page: int, interline: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        if page not in self._masks:
+        key = (page, int(round(interline)))  # staves on a page may differ in size
+        if key not in self._masks:
             ink = _ink(self.doc.image(page))
-            self._masks[page] = (_noteheads(ink, interline, need_stem=True), _without_staff_lines(ink, interline), ink)
-        return self._masks[page]
+            self._masks[key] = (_noteheads(ink, interline, need_stem=True), _without_staff_lines(ink, interline), ink)
+        return self._masks[key]
 
     @lru_cache(maxsize=None)
     def region(self, page: int, system: int, staff: int, x0: float, x1: float, line_start: bool) -> Fingerprint:
