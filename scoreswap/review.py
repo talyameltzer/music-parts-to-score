@@ -90,7 +90,7 @@ def build_review(
             f"</div></section>"
         )
 
-    n_pasted = sum(a == "pasted" for a in actions)
+    n_pasted = sum(a.startswith("pasted") for a in actions)
     staff_line = ", ".join(f"staff {r.staff + 1}: {r.mean_cost:.2f}" for r in ranked)
     summary = (
         f"Part matched to <b>staff {al.staff + 1}</b> of the score (fit per staff, lower is better: {staff_line}). "

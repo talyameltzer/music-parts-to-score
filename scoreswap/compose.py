@@ -22,7 +22,8 @@ import numpy as np
 
 from .document import Document
 from .layout import Bar, Staff
-from .match import Alignment, Match
+from .barlines import _ink, _without_staff_lines, is_barline
+from .match import Alignment, Fingerprinter, Match, full_distance
 
 PAD = 2  # pixels kept clear next to the score's barlines
 
@@ -88,7 +89,62 @@ def _part_header(part: Document, bar: Bar) -> tuple[Staff, float, float]:
     return st, st.left, st.header_stop or st.left + 3 * st.interline
 
 
-def compose_match(score: Document, part: Document, al: Alignment, m: Match, canvas: dict[int, np.ndarray]) -> str:
+def _stroke_candidates(part: Document, bar: Bar, x0: float, x1: float) -> list[float]:
+    """Full-staff-height strokes inside a part bar that don't run past the
+    staff: missed barlines, but also some stems (the caller decides)."""
+    st = part.staff(bar)
+    il = st.interline
+    ink = _ink(part.image(bar.page))
+    nolines = _without_staff_lines(ink, il)
+    nohead = np.zeros_like(ink)
+    out: list[float] = []
+    for x in range(int(x0 + 2 * il), int(x1 - 2 * il)):
+        yt, yb = int(st.y_top(x)), int(st.y_bottom(x)) + 1
+        if ink[yt:yb, x].mean() < 0.9:
+            continue
+        if out and x - out[-1] < 0.5 * il:
+            continue
+        if is_barline(ink, nolines, nohead, st, x, x):
+            out.append(float(x))
+    return out
+
+
+def _split(score: Document, part: Document, fps: Fingerprinter, fpp: Fingerprinter,
+           sb: list[Bar], pb: Bar, p_x0: float, p_x1: float) -> list[float] | None:
+    """One part bar matched to several score bars: usually a barline the
+    detector missed in the part. Find it among the full-height strokes of the
+    part bar: the split whose pieces best fit their score bars (notehead
+    count and ink profile, as in matching). Returns the part x positions of
+    the boundaries, or None."""
+    cands = _stroke_candidates(part, pb, p_x0, p_x1)
+    if len(cands) < len(sb) - 1:
+        return None
+    target = [fps.bars([b]) for b in sb]
+
+    def piece(a: float, b: float):
+        return fpp.region(pb.page, pb.system, pb.staff, a, b, False)
+
+    # boundaries one at a time, left to right (k is almost always 2)
+    cuts: list[float] = []
+    start = p_x0
+    for i in range(len(sb) - 1):
+        options = [c for c in cands if c > start]
+        scored = []
+        for c in options:
+            rest_fp = piece(c, p_x1)
+            remaining = fps.bars(sb[i + 1:])
+            cost = full_distance(piece(start, c), target[i]) + full_distance(rest_fp, remaining)
+            scored.append((cost, c))
+        if not scored:
+            return None
+        cost, c = min(scored)
+        cuts.append(c)
+        start = c
+    return cuts
+
+
+def compose_match(score: Document, part: Document, al: Alignment, m: Match, canvas: dict[int, np.ndarray],
+                  fps: Fingerprinter | None = None, fpp: Fingerprinter | None = None) -> str:
     """Paste one match into the score page canvases. Returns what was done."""
     if not m.part or not m.score:
         return "unmatched"
@@ -118,18 +174,34 @@ def compose_match(score: Document, part: Document, al: Alignment, m: Match, canv
         tx0 = t0.x0
         if pb[0].line_start:  # drop the part's clef/key: mid-line in the score
             p_x0 = pst.header_stop or pst.left + 3 * pst.interline
-    pieces.append(_strip(part, pst, pb[0].page, p_x0, p_x1, space, il))
-
-    strip = np.hstack(pieces) if len(pieces) > 1 else pieces[0]
     if t0.page not in canvas:
         canvas[t0.page] = score.image(t0.page).copy()
+
+    cuts = None
+    if len(pb) == 1 and len(sb) > 1 and fps is not None and fpp is not None:
+        cuts = _split(score, part, fps, fpp, sb, pb[0], p_x0, p_x1)
+    if cuts:
+        # paste each piece into its own score bar, so the part's barline
+        # lands on the score's
+        bounds = [p_x0] + cuts + [p_x1]
+        for i, b in enumerate(sb):
+            seg = [_strip(part, pst, pb[0].page, bounds[i], bounds[i + 1], space, il)]
+            if i == 0 and pieces:
+                seg = pieces + seg
+            strip = np.hstack(seg) if len(seg) > 1 else seg[0]
+            _place(canvas[t0.page], strip, tst, tx0 if i == 0 else b.x0, b.x1, space)
+        return "pasted (split)"
+
+    pieces.append(_strip(part, pst, pb[0].page, p_x0, p_x1, space, il))
+    strip = np.hstack(pieces) if len(pieces) > 1 else pieces[0]
     _place(canvas[t0.page], strip, tst, tx0, t1.x1, space)
     return "pasted"
 
 
 def compose(score: Document, part: Document, al: Alignment) -> tuple[dict[int, np.ndarray], list[str]]:
     canvas: dict[int, np.ndarray] = {}
-    actions = [compose_match(score, part, al, m, canvas) for m in al.matches]
+    fps, fpp = Fingerprinter(score), Fingerprinter(part)
+    actions = [compose_match(score, part, al, m, canvas, fps, fpp) for m in al.matches]
     for p in score.pages:
         canvas.setdefault(p.number, score.image(p.number))
     return canvas, actions
