@@ -100,12 +100,29 @@ def _without_staff_lines(ink: np.ndarray, interline: float) -> np.ndarray:
 
 
 def _noteheads(ink: np.ndarray, interline: float) -> np.ndarray:
-    """Solid noteheads: blobs that survive an opening with a disc a bit smaller
-    than a notehead, on the raw ink (so heads on staff lines stay whole). Stems,
-    beams, staff lines, dots and most text strokes are thinner and vanish."""
+    """Mask of solid noteheads.
+
+    An opening with a disc a bit smaller than a notehead, on the raw ink (so
+    heads on staff lines stay whole), removes stems, staff lines, thin beams,
+    dots and most text. What survives is then kept only if it is notehead-
+    shaped: thick beams, clefs, time signatures and bold letters survive the
+    opening but are too long, too tall or too small.
+    """
     k = max(5, int(0.7 * interline)) | 1
     disc = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
-    return cv2.morphologyEx(ink, cv2.MORPH_OPEN, disc)
+    opened = cv2.morphologyEx(ink, cv2.MORPH_OPEN, disc)
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(opened)
+    il = interline
+    keep = np.zeros(n, bool)
+    for i in range(1, n):
+        x, y, w, h, area = stats[i]
+        keep[i] = (
+            0.35 * il * il <= area <= 2.0 * il * il
+            and w <= 1.9 * il
+            and 0.9 * il <= h <= 1.4 * il  # rests, beam ends, fermatas are flatter
+            and area / float(w * h) < 0.88  # an ellipse fills ~0.8 of its box, a rest block ~1
+        )
+    return keep[labels].astype(np.uint8)
 
 
 def is_barline(

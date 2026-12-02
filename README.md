@@ -2,4 +2,77 @@
 
 Replace one staff of a scanned score with the bars of a separate part.
 
-Work in progress.
+The typical use: a full score prints a transposing instrument in concert pitch
+(e.g. *Clarinette (écrit en ut)*), but you want to play from the score with
+your part as written. scoreswap cuts each bar out of the part and pastes it
+over the matching bar of the score, so the result is the score with your
+written part in it. Nothing is transposed or re-engraved; it copies what the
+part already shows. It works for any instrument and any direction (also a
+concert-pitch part into a transposed score, or just a cleaner part).
+
+## Install
+
+```
+python3 -m venv .venv
+.venv/bin/pip install -e .
+```
+
+Needs Python 3.10+. No external programs.
+
+## Use
+
+```
+scoreswap --score score.pdf --part clarinet.pdf --out score_clarinet.pdf
+```
+
+Writes:
+
+- `score_clarinet.pdf`: the new score
+- `score_clarinet_review.html`: open in a browser. Lists the places the
+  program is unsure about (score bar before, part bar used, score bar after),
+  then every page before/after. **Check these places**; the rest is usually right.
+
+Options:
+
+| option | meaning |
+|---|---|
+| `--staff N` | the part's staff in each score system (1 = top). Default: found automatically, by trying every staff and keeping the one whose bars match the part best |
+| `--staves N` | staves per score system. Default: detected |
+| `--work DIR` | folder for intermediate files (cached; reruns are faster) |
+
+## How it works
+
+1. **prepare**: render PDF pages at 300 dpi, remove scanner borders, straighten.
+2. **detect**: find staves (followed in vertical strips, so curved scans
+   work), group them into systems, find barlines. A barline crosses every
+   staff of a system, while a note stem doesn't; on a single-staff part, a
+   barline stops at the outer staff lines and has no notehead attached.
+3. **match**: give every bar a fingerprint that doesn't change with
+   transposition (number of noteheads; ink per column of the staff), and align
+   the part's bars with each score staff by dynamic programming. The alignment
+   allows a split or merged bar (a detection mistake on either side) and
+   multi-bar rests in the part (one part bar covering several empty score
+   bars).
+4. **compose**: warp each part bar so its staff lines land on the score
+   staff's lines, stretch it to the score bar's width, and paste it, along
+   with what's above and below the staff up to halfway to the neighbouring
+   staves. At a score line start, the part's clef and key signature go in front.
+   Rest bars are left alone.
+5. **review**: the HTML page described above.
+
+Code: `scoreswap/` (`prepare`, `detect`, `barlines`, `layout`, `document`,
+`match`, `compose`, `review`, `cli`). `scoreswap/audiveris.py` can read
+layout from an [Audiveris](https://github.com/Audiveris/audiveris) project
+instead (not used by default). `scoreswap/notation/` is an earlier experiment:
+OMR into editable MusicXML via Audiveris (optional extra: `pip install -e .[notation]`).
+
+## Limits (version 0.1)
+
+- Printed / engraved music. Handwritten scores are untested.
+- Single-staff parts (not piano, harp).
+- Every score system must show the part's staff (no "hidden empty staves").
+- Text near the part's staff (tempo marks, rehearsal letters, cue names)
+  comes along with the bar.
+- Slurs and ties are cut where bars meet.
+- Where a barline was missed or invented in one of the documents, a bar or
+  two around it can be misplaced. These places are listed in the review page.

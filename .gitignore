@@ -7,3 +7,6 @@ work/
 # input scans stay local (copyrighted material)
 chailley/
 *.pdf
+
+# generated results
+output/
