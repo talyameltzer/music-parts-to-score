@@ -99,20 +99,24 @@ def _without_staff_lines(ink: np.ndarray, interline: float) -> np.ndarray:
     return ink & (1 - lines)
 
 
-def _noteheads(ink: np.ndarray, interline: float) -> np.ndarray:
+def _noteheads(ink: np.ndarray, interline: float, need_stem: bool = False) -> np.ndarray:
     """Mask of solid noteheads.
 
     An opening with a disc a bit smaller than a notehead, on the raw ink (so
     heads on staff lines stay whole), removes stems, staff lines, thin beams,
     dots and most text. What survives is then kept only if it is notehead-
     shaped: thick beams, clefs, time signatures and bold letters survive the
-    opening but are too long, too tall or too small.
+    opening but are too long, too tall or too small; rests have no stem.
     """
     k = max(5, int(0.7 * interline)) | 1
     disc = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
     opened = cv2.morphologyEx(ink, cv2.MORPH_OPEN, disc)
     n, labels, stats, _ = cv2.connectedComponentsWithStats(opened)
     il = interline
+    # stems: vertical strokes at least 2 interlines long
+    stems = (cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((max(5, int(2.0 * il)), 1), np.uint8))
+             if need_stem else None)
+    side = max(2, int(0.2 * il))
     keep = np.zeros(n, bool)
     for i in range(1, n):
         x, y, w, h, area = stats[i]
@@ -121,6 +125,11 @@ def _noteheads(ink: np.ndarray, interline: float) -> np.ndarray:
             and w <= 1.9 * il
             and 0.9 * il <= h <= 1.4 * il  # rests, beam ends, fermatas are flatter
             and area / float(w * h) < 0.88  # an ellipse fills ~0.8 of its box, a rest block ~1
+            # a whole/half rest can look just like a head, but it is wider
+            # than tall and has no stem. Off for barline filtering, where a
+            # missed head would let a stem pass as a barline
+            and (not need_stem or w < 1.25 * h
+                 or stems[y:y + h, max(0, x - side):x + w + side].any())
         )
     return keep[labels].astype(np.uint8)
 

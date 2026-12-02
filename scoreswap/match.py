@@ -54,6 +54,24 @@ class Fingerprint:
         return self.count == 0 or self.multirest
 
 
+def _line_thickness(ink: np.ndarray, st, xa: int, xb: int) -> float:
+    """Median vertical run of ink through the staff lines, sampled across [xa, xb)."""
+    runs = []
+    H = ink.shape[0]
+    for x in np.linspace(xa, xb - 1, 15).astype(int):
+        for j in range(5):
+            y = int(round(np.interp(x, [p[0] for p in st.lines[j]], [p[1] for p in st.lines[j]])))
+            if not (0 <= y < H) or not ink[y, x]:
+                continue
+            a = b = y
+            while a > 0 and ink[a - 1, x] and y - a < 10:
+                a -= 1
+            while b < H - 1 and ink[b + 1, x] and b - y < 10:
+                b += 1
+            runs.append(b - a + 1)
+    return float(np.median(runs)) if runs else 2.0
+
+
 def _has_multirest(ink: np.ndarray, st, xa: int, xb: int) -> bool:
     """A multi-bar rest is a thick horizontal bar, at least 2.5 interlines
     long, between the 2nd and 4th staff lines (on the raw ink: removing staff
@@ -64,7 +82,9 @@ def _has_multirest(ink: np.ndarray, st, xa: int, xb: int) -> bool:
     band = ink[ya:yb, xa:xb]
     if band.size == 0:
         return False
-    kernel = np.ones((max(3, int(0.45 * il)), max(5, int(2.5 * il))), np.uint8)
+    # clearly thicker than this staff's lines (some scans have heavy lines)
+    thick = max(int(0.45 * il), int(1.8 * _line_thickness(ink, st, xa, xb)) + 1)
+    kernel = np.ones((max(3, thick), max(5, int(2.5 * il))), np.uint8)
     opened = cv2.morphologyEx(band, cv2.MORPH_OPEN, kernel)
     rows = np.flatnonzero(opened.any(axis=1))
     if rows.size == 0:
@@ -122,7 +142,7 @@ class Fingerprinter:
     def masks(self, page: int, interline: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         if page not in self._masks:
             ink = _ink(self.doc.image(page))
-            self._masks[page] = (_noteheads(ink, interline), _without_staff_lines(ink, interline), ink)
+            self._masks[page] = (_noteheads(ink, interline, need_stem=True), _without_staff_lines(ink, interline), ink)
         return self._masks[page]
 
     @lru_cache(maxsize=None)
