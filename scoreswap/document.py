@@ -11,11 +11,11 @@ import cv2
 import numpy as np
 
 from . import barlines as B
-from .detect import detect_page, header_stops
+from .detect import detect_page, header_stops, smooth_header_stops
 from .layout import Bar, Page, Staff, System, staff_sequence
 from .prepare import prepare
 
-LAYOUT_VERSION = 19  # bump when detection changes, to invalidate caches
+LAYOUT_VERSION = 21  # bump when detection changes, to invalidate caches
 
 
 class Document:
@@ -64,6 +64,7 @@ class Document:
         pages = B.filter_by_image(pages, self._images) if n == 1 else B.filter_by_system(pages, self._images)
         for p in pages:
             header_stops(self._images[p.number], p)
+        smooth_header_stops(pages)
         cache.write_text(json.dumps({
             "version": LAYOUT_VERSION, "source": src, "n": self._n,
             "warnings": self.warnings, "pages": [asdict(p) for p in pages],

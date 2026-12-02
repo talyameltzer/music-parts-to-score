@@ -352,4 +352,36 @@ def header_stops(gray: np.ndarray, page: Page) -> None:
                     break
                 end = b
             stop = end + (0.3 * il if nxt is None else min(0.3 * il, (nxt - end) / 2))
+            # never past a notehead (a tie or slur can join the first note to
+            # the clef and key into one block); a clef's bulb looks like a
+            # head, so only heads beyond the clef's ~3 interlines count
+            later = np.flatnonzero(hcols)
+            later = later[later >= 3.0 * il]
+            if later.size:
+                stop = min(stop, later[0] - 0.6 * il)
             st.header_stop = float(max(st.left + 2.5 * il, x0 + stop))
+
+
+def smooth_header_stops(pages: list[Page], window: int = 5, tolerance: float = 1.2) -> None:
+    """Make header widths consistent along each staff's lines.
+
+    Clef and key signature rarely change from line to line, so a width far
+    from the median of the surrounding lines (a time signature, rest or note
+    taken in, or a key signature cut through) is replaced by that median. A
+    real key change at a movement start survives: the following lines agree
+    with it."""
+    if not pages or not pages[0].systems:
+        return
+    for k in range(max(len(s.staves) for p in pages for s in p.systems)):
+        seq = [s.staves[k] for p in pages for s in p.systems if k < len(s.staves)]
+        widths = [(st.header_stop - st.left) / st.interline if st.header_stop else None for st in seq]
+        for i, st in enumerate(seq):
+            if widths[i] is None:
+                continue
+            near = [w for w in widths[max(0, i - window):i] + widths[i + 1:i + 1 + window] if w is not None]
+            if len(near) < 3:
+                continue
+            med = float(np.median(near))
+            if abs(widths[i] - med) > tolerance:
+                st.header_stop = float(st.left + med * st.interline)
+
