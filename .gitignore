@@ -1,0 +1,9 @@
+# local environment and generated files
+.venv/
+__pycache__/
+*.egg-info/
+work/
+
+# input scans stay local (copyrighted material)
+chailley/
+*.pdf

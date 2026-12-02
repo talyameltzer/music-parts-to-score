@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "scoreswap"
+version = "0.1.0"
+description = "Replace one staff of a scanned score with the bars of a separate part (e.g. put a transposing instrument's written part into a concert-pitch score)."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "pymupdf>=1.24",
+    "opencv-python-headless>=4.9",
+    "numpy>=1.26",
+    "pyyaml>=6",
+]
+
+[project.optional-dependencies]
+# the MusicXML route (OMR -> editable notation); not needed for scoreswap itself
+notation = ["music21>=9", "verovio>=4"]
+dev = ["pytest>=8"]
+
+[project.scripts]
+scoreswap = "scoreswap.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["scoreswap*"]
