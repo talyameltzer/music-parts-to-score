@@ -39,6 +39,7 @@ REST_BAR = 0.05  # cost per empty score bar covered by a multi-bar rest
 HEAD_REACH = 5.0  # interlines above/below the staff where noteheads are counted
 PROFILE_REACH = 2.5  # same, for the ink profile
 NOT_EMPTY = 2.0  # cost per non-empty score bar under a multi-bar rest
+PLAIN_REST = 0.1  # extra per bar when the part bar isn't recognised as a multi-bar rest
 MAX_REST = 60
 PROFILE_WEIGHT = 8.0  # DTW profile distances are ~0.05 (match) to ~0.15 (no match)
 BAND = 12  # refinement pass: how far (in bars) from the first path to search
@@ -116,6 +117,23 @@ def _has_multirest(ink: np.ndarray, st, xa: int, xb: int) -> bool:
     return False
 
 
+def _has_stem(ink: np.ndarray, x: int, y: int, w: int, h: int, il: float) -> bool:
+    """Does a stem (a vertical stroke of 2.5 interlines or more) touch the
+    head at (x, y, w, h)? Every filled notehead has one; head-sized parts of
+    letters in a tempo mark or a multi-bar rest's number don't."""
+    H, W = ink.shape
+    m = max(2, int(0.15 * il))
+    L = int(2.5 * il)
+    xa, xb = max(0, x - m), min(W, x + w + m)
+    ya, yb = max(0, int(y - L - il)), min(H, int(y + h + L + il))
+    crop = ink[ya:yb, xa:xb]
+    if crop.shape[0] < L:
+        return False
+    stems = cv2.morphologyEx(crop, cv2.MORPH_OPEN, np.ones((L, 1), np.uint8))
+    # the stem must reach the head's rows
+    return bool(stems[max(0, y - ya - m):y - ya + h + m].any())
+
+
 def _dtw(a: np.ndarray, b: np.ndarray) -> float:
     """DTW distance with local slopes between 1/3 and 3 (no long flat runs),
     normalised by path length. Row-vectorised: each row only needs earlier rows."""
@@ -189,7 +207,19 @@ class Fingerprinter:
         yb = int(min(H, st.y_bottom(xm) + min(down, PROFILE_REACH * il)))
 
         n, _, stats, _ = cv2.connectedComponentsWithStats(heads[ha:hb, xa:xb])
-        count = int(sum(stats[i, cv2.CC_STAT_AREA] >= 0.3 * il * il for i in range(1, n)))
+        top, bottom = st.y_top(xm), st.y_bottom(xm)
+        count = 0
+        for i in range(1, n):
+            hx, hy, hw, hh, area = (int(v) for v in stats[i])
+            if area < 0.3 * il * il:
+                continue
+            hx, hy = hx + xa, hy + ha
+            yc = hy + hh / 2
+            # well outside the staff, text is common (a tempo mark, the number
+            # of a multi-bar rest): there, a head must have its stem
+            if (yc < top - il or yc > bottom + il) and not _has_stem(ink, hx, hy, hw, hh, il):
+                continue
+            count += 1
 
         multirest = _has_multirest(ink, st, xa, xb)
         col = nolines[ya:yb, xa:xb].sum(axis=0) / il
@@ -324,6 +354,10 @@ def align(
                     if D[i - 1, j - k] == INF:
                         continue
                     c = REST_BAR * k + NOT_EMPTY * (nonempty[j] - nonempty[j - k])
+                    if not p1[i - 1].multirest:
+                        # an empty bar without the multi-bar-rest sign (a
+                        # quarter-rest pickup, a cue bar) usually stands for one bar
+                        c += PLAIN_REST * (k - 1)
                     consider(D[i - 1, j - k] + c, ("rest", i - 1, j - k, c))
             if i and D[i - 1, j] < INF:
                 consider(D[i - 1, j] + SKIP, ("skip-part", i - 1, j, SKIP))

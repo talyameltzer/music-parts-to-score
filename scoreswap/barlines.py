@@ -106,7 +106,10 @@ def filter_by_system(pages: list[Page], images: dict[int, np.ndarray] | None = N
             if n == 1:
                 systems.append(s)
                 continue
-            need = n if n <= 2 else n - 1
+            # one staff may miss a barline (a break in the scan) only in larger
+            # systems: with 3 staves, the two piano staves alone would let
+            # every chord played by both hands pass
+            need = n if n <= 3 else n - 1
             il = s.staves[0].interline
             cands = sorted(
                 (x0, x1, k) for k, st in enumerate(s.staves) for x0, x1 in st.barlines
@@ -169,7 +172,7 @@ def _noteheads(ink: np.ndarray, interline: float, need_stem: bool = False) -> np
         keep[i] = (
             0.35 * il * il <= area <= 2.0 * il * il
             and w <= 1.9 * il
-            and 0.9 * il <= h <= 1.4 * il  # rests, beam ends, fermatas are flatter
+            and 0.9 * il <= h <= 1.5 * il  # rests, beam ends, fermatas are flatter; a ledger line can add a bit
             and area / float(w * h) < 0.88  # an ellipse fills ~0.8 of its box, a rest block ~1
             # a whole/half rest can look just like a head, but it is wider
             # than tall and has no stem. Off for barline filtering, where a

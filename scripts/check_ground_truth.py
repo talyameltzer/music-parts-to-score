@@ -1,18 +1,27 @@
 """Rerun every confirmed case in ground_truth/ and compare with its output.
 
     .venv/bin/python scripts/check_ground_truth.py [CASE ...]
+    .venv/bin/python scripts/check_ground_truth.py --accept CASE [--note TEXT]
 
-Each ground_truth/<case>/ holds input/ (score and part), output/ (the result
-a person confirmed) and case.json (the files and options). The case is rerun
-with the current code into output/ground_truth_check/<case>/, never into
-ground_truth/, and each page is compared with the confirmed one. Changed
-pages are listed and saved as images (confirmed | new | differences in red).
-Exit status 1 if any case changed.
+Each ground_truth/<case>/ holds input/ (score and part), output/ (the
+preferred result a person confirmed), acceptable/ (other results a person
+accepted, may be empty) and case.json (the files and options).
+
+The case is rerun with the current code into output/ground_truth_check/<case>/,
+never into ground_truth/. A page passes if it is the preferred page or the
+same page of an accepted result; pages that are only acceptable are listed.
+Changed pages are listed and saved as images (preferred | new | differences
+in red). Exit status 1 if any page changed.
+
+--accept copies the last check run of CASE into its acceptable/ folder, after
+a person looked at the changed pages and found them acceptable.
 """
 
 from __future__ import annotations
 
+import datetime
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -59,20 +68,32 @@ def check(case_dir: Path) -> bool:
         print(f"{name}: FAILED to run\n{r.stdout[-2000:]}{r.stderr[-3000:]}")
         return False
     old_pages, new_pages = render(case_dir / case["output"]), render(new)
+    accepted = [(f.name, render(f)) for f in sorted((case_dir / "acceptable").glob("*.pdf"))]
+    for f in work.glob("diff_p*.png"):
+        f.unlink()
     if len(old_pages) != len(new_pages):
         print(f"{name}: CHANGED, {len(old_pages)} confirmed pages vs {len(new_pages)} now")
         return False
-    changed_pages = []
+    changed_pages, acceptable_pages = [], []
     for i, (a, b) in enumerate(zip(old_pages, new_pages), start=1):
+        if same(a, b):
+            continue
+        ok = next((n for n, pages in accepted if len(pages) >= i and same(pages[i - 1], b)), None)
+        if ok:
+            acceptable_pages.append((i, ok))
+            continue
         if a.shape != b.shape:
             changed_pages.append((i, "page size differs"))
             continue
         changed = np.abs(a.astype(int) - b.astype(int)) > DIFF
-        if changed.any():
-            changed_pages.append((i, f"{int(changed.sum())} pixels"))
-            cv2.imwrite(str(work / f"diff_p{i:02d}.png"), diff_image(a, b, changed))
+        changed_pages.append((i, f"{int(changed.sum())} pixels differ from the preferred page"))
+        cv2.imwrite(str(work / f"diff_p{i:02d}.png"), diff_image(a, b, changed))
+    if acceptable_pages:
+        print(f"{name}: {len(acceptable_pages)} page(s) differ from the preferred result but were accepted:")
+        for i, n in acceptable_pages:
+            print(f"  page {i}: as in acceptable/{n}")
     if not changed_pages:
-        print(f"{name}: unchanged ({len(new_pages)} pages)")
+        print(f"{name}: OK ({len(new_pages)} pages)")
         return True
     print(f"{name}: CHANGED on {len(changed_pages)} page(s); images in {work}")
     for i, what in changed_pages:
@@ -80,7 +101,36 @@ def check(case_dir: Path) -> bool:
     return False
 
 
+def same(a: np.ndarray, b: np.ndarray) -> bool:
+    return a.shape == b.shape and not (np.abs(a.astype(int) - b.astype(int)) > DIFF).any()
+
+
+def accept(name: str, note: str) -> int:
+    case_dir = GT / name
+    case = json.loads((case_dir / "case.json").read_text())
+    new = CHECK / name / Path(case["output"]).name
+    if not new.exists():
+        print(f"no check run of {name} found: run the check first")
+        return 1
+    dest = case_dir / "acceptable"
+    dest.mkdir(exist_ok=True)
+    stamp = datetime.datetime.now().strftime("%Y-%m-%d_%H%M")
+    target = dest / f"{stamp}.pdf"
+    shutil.copy2(new, target)
+    notes = case.setdefault("acceptable", {})
+    notes[target.name] = note or "accepted after review"
+    (case_dir / "case.json").write_text(json.dumps(case, indent=2, ensure_ascii=False))
+    print(f"added {target}")
+    return 0
+
+
 def main(names: list[str]) -> int:
+    if names and names[0] == "--accept":
+        if len(names) < 2:
+            print("usage: check_ground_truth.py --accept CASE [--note TEXT]")
+            return 1
+        note = names[names.index("--note") + 1] if "--note" in names else ""
+        return accept(names[1], note)
     cases = sorted(d for d in GT.iterdir() if (d / "case.json").exists()) if GT.exists() else []
     if names:
         cases = [c for c in cases if c.name in names]

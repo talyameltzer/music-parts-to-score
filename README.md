@@ -80,7 +80,7 @@ All three are kept out of git (the scans are copyrighted):
 |---|---|
 | `input/<piece>/` | score and part PDFs being worked on |
 | `output/<piece>/` | results not yet confirmed, good or not |
-| `ground_truth/<piece>/` | `input/`, `output/` and `case.json` of a result a person proof-read and confirmed |
+| `ground_truth/<piece>/` | `input/`; `output/`, the preferred result a person proof-read and confirmed; `acceptable/`, other results a person accepted; and `case.json` (files, options, notes) |
 
 When a result is confirmed as perfect:
 
@@ -89,11 +89,19 @@ When a result is confirmed as perfect:
 ```
 
 After any code change, check that confirmed results are still produced
-exactly (reruns every case into `output/ground_truth_check/`, compares
-page by page, saves images of changed pages):
+(reruns every case into `output/ground_truth_check/` and compares page by
+page; a page passes if it is the preferred page or the same page of an
+accepted result; changed pages are saved as images):
 
 ```
 .venv/bin/python scripts/check_ground_truth.py
+```
+
+If a person looks at the changed pages and finds them acceptable (though not
+preferred), add the last check run to the accepted results:
+
+```
+.venv/bin/python scripts/check_ground_truth.py --accept <piece> --note "what changed and why it's fine"
 ```
 
 ## Limits (version 0.1)
