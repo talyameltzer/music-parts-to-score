@@ -3,7 +3,10 @@
 Each part bar (or group of bars, for 2:1 / 1:2 matches) is warped so that its
 five staff lines land exactly on the score staff's lines, and stretched to the
 score bar's width. Content above and below the staff (ledger-line notes,
-dynamics, slurs) comes along up to halfway to the neighbouring staves.
+dynamics, slurs) comes along up to halfway to the neighbouring staves; a shape
+crossing that halfway line is pasted whole if it is the part's (a high note
+and its accidental, not reaching the neighbouring staff), and a score shape
+crossing it is kept if it reaches the neighbouring staff (a piano beam).
 
 Line starts: a score line begins with clef + key signature. The part's clef
 and written key signature are put in front of the bar: taken from the part
@@ -26,13 +29,18 @@ from .barlines import _ink, _without_staff_lines, is_barline
 from .match import Alignment, Fingerprinter, Match, full_distance
 
 PAD = 2  # pixels kept clear next to the score's barlines
+INK = 160  # grey level below which a pixel is ink
 
 
 @dataclass
 class Space:
-    """Interlines available above the top line / below the bottom line."""
+    """Interlines above the top line / below the bottom line: replaced
+    (up/down, halfway to the neighbouring staves) and reachable by shapes
+    crossing that line (far_up/far_down, up to the neighbours' outer lines)."""
     up: float
     down: float
+    far_up: float = 0.0
+    far_down: float = 0.0
 
 
 def _space(score: Document, bar: Bar) -> Space:
@@ -42,22 +50,26 @@ def _space(score: Document, bar: Bar) -> Space:
     il = st.interline
     xm = (bar.x0 + bar.x1) / 2
     up = down = 5.0
+    far_up = far_down = 5.0
     if bar.staff > 0:
-        up = (st.y_top(xm) - sys.staves[bar.staff - 1].y_bottom(xm)) / il / 2
+        gap = (st.y_top(xm) - sys.staves[bar.staff - 1].y_bottom(xm)) / il
+        up, far_up = gap / 2, gap - 0.3
     if bar.staff + 1 < len(sys.staves):
-        down = (sys.staves[bar.staff + 1].y_top(xm) - st.y_bottom(xm)) / il / 2
-    return Space(min(up, 6.0), min(down, 6.0))
+        gap = (sys.staves[bar.staff + 1].y_top(xm) - st.y_bottom(xm)) / il
+        down, far_down = gap / 2, gap - 0.3
+    up, down = min(up, 6.0), min(down, 6.0)
+    return Space(up, down, max(up, min(far_up, 12.0)), max(down, min(far_down, 12.0)))
 
 
 def _strip(doc: Document, st: Staff, page: int, x0: float, x1: float, space: Space, il_out: float) -> np.ndarray:
     """Part region x0..x1 warped into a horizontal strip with straight staff
-    lines at interline il_out, top line at y = space.up * il_out."""
+    lines at interline il_out, top line at y = space.far_up * il_out."""
     il = st.interline
     scale = il_out / il
     w_out = max(1, int(round((x1 - x0) * scale)))
-    h_out = int(round((space.up + 4 + space.down) * il_out))
+    h_out = int(round((space.far_up + 4 + space.far_down) * il_out))
     src = np.float32([[x0, st.y_top(x0)], [x1, st.y_top(x1)], [x0, st.y_bottom(x0)]])
-    top = space.up * il_out
+    top = space.far_up * il_out
     dst = np.float32([[0, top], [w_out, top], [0, top + 4 * il_out]])
     m = cv2.getAffineTransform(src, dst)
     return cv2.warpAffine(
@@ -69,7 +81,7 @@ def _place(canvas: np.ndarray, strip: np.ndarray, st: Staff, tx0: float, tx1: fl
     """Warp the strip onto the score: its staff lines onto st's, x range tx0..tx1."""
     il = st.interline
     h, w = strip.shape
-    top = space.up * il
+    top = space.far_up * il
     src = np.float32([[0, top], [w, top], [0, top + 4 * il]])
     dst = np.float32([[tx0, st.y_top(tx0)], [tx1, st.y_top(tx1)], [tx0, st.y_bottom(tx0)]])
     m = cv2.getAffineTransform(src, dst)
@@ -81,7 +93,77 @@ def _place(canvas: np.ndarray, strip: np.ndarray, st: Staff, tx0: float, tx1: fl
     ya = int(st.y_top(xm) - space.up * il)
     yb = int(st.y_bottom(xm) + space.down * il)
     ya, yb = max(0, ya), min(H, yb)
-    canvas[ya:yb, xa:xb] = warped[ya:yb, xa:xb]
+    Ya = max(0, int(st.y_top(xm) - space.far_up * il))
+    Yb = min(H, int(st.y_bottom(xm) + space.far_down * il))
+    if xb <= xa:
+        return
+    old = canvas[Ya:Yb, xa:xb]
+    new = warped[Ya:Yb, xa:xb]
+    out = old.copy()
+    out[ya - Ya:yb - Ya] = new[ya - Ya:yb - Ya]
+    # the gaps between this staff and its neighbours, staff lines excluded
+    gaps = []
+    if ya > Ya:
+        gaps.append((0, int(st.y_top(xm) - 0.5 * il) - Ya, ya - Ya, -1))
+    if Yb > yb:
+        gaps.append((int(st.y_bottom(xm) + 0.5 * il) - Ya, Yb - Ya, yb - Ya, 1))
+    # rows within ~1.2 interlines of the neighbouring staff: a shape reaching
+    # them is the neighbour's (its high notes, their beam)
+    reach = max(2, int(0.9 * il))
+    for g0, g1, edge, side in gaps:
+        if g1 - g0 < 3:
+            continue
+        rows = np.arange(g0, g1)[:, None]
+        beyond = (rows < edge) if side < 0 else (rows >= edge)  # the neighbour's side
+        at_neighbour = (rows < g0 + reach) if side < 0 else (rows >= g1 - reach)
+        sub = out[g0:g1]
+
+        inner = (rows >= g1 - 2) if side < 0 else (rows < g0 + 2)  # next to the staff
+
+        def crossing(img):
+            n, lab = cv2.connectedComponents((img[g0:g1] < INK).astype(np.uint8))
+            for i in range(1, n):
+                comp = lab == i
+                far = int((comp & beyond).sum())
+                near = int(comp.sum()) - far
+                if far and near:  # crosses the halfway line
+                    yield comp, bool((comp & at_neighbour).any()), bool((comp & inner).any())
+
+        def boxes_near(comp, il):
+            """Other shapes beside comp (its accidental, dot): box grown by ~1 interline."""
+            ys, xs = np.nonzero(comp)
+            m = int(1.2 * il)
+            return ys.min() - m // 2, ys.max() + m // 2, xs.min() - m, xs.max() + m
+
+        # the part's notes crossing the line (a high note on ledger lines, its
+        # stem reaching into the staff) are pasted whole, with the shapes
+        # right beside them (accidentals); unless they reach the neighbouring
+        # staff. Text and dynamics stay cut, as the score's own are left there
+        paste = np.zeros(sub.shape, bool)
+        n, lab = cv2.connectedComponents((new[g0:g1] < INK).astype(np.uint8))
+        notes = [comp for comp, neighbours, attached in crossing(new) if attached and not neighbours]
+        for comp in notes:
+            paste |= comp & beyond
+            y0, y1, x0, x1 = boxes_near(comp, il)
+            near_ids = np.unique(lab[max(0, y0):max(0, y1), max(0, x0):max(0, x1)])
+            for i in near_ids[near_ids > 0]:
+                other = lab == i
+                ys, xs = np.nonzero(other)
+                if (other & at_neighbour).any() or xs.max() - xs.min() > 2.5 * il:
+                    continue
+                paste |= other & beyond
+        # the score's own notes for this staff, cut at the line, would show
+        # under the pasted ones: clear them where they land
+        landing = cv2.dilate(paste.astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool)
+        keep = np.zeros(sub.shape, bool)
+        for comp, neighbours, attached in crossing(old):
+            if neighbours:
+                keep |= comp & ~beyond  # the neighbour's (its notes' beam)
+            elif attached and (comp & beyond & landing).any():
+                sub[comp & beyond] = 255
+        sub[paste] = np.minimum(sub[paste], new[g0:g1][paste])
+        sub[keep] = np.minimum(sub[keep], old[g0:g1][keep])
+    canvas[Ya:Yb, xa:xb] = out
 
 
 def _part_header(part: Document, bar: Bar) -> tuple[Staff, float, float]:
