@@ -15,7 +15,14 @@ from .detect import detect_page, header_stops, smooth_header_stops
 from .layout import Bar, Page, Staff, System, staff_sequence
 from .prepare import prepare
 
-LAYOUT_VERSION = 24  # bump when detection changes, to invalidate caches
+import hashlib
+
+# The layout cache is reused only if the detection code is unchanged: a hash
+# of the modules that produce it (a hand-kept version number was forgotten).
+_HERE = Path(__file__).parent
+LAYOUT_VERSION = hashlib.sha256(b"".join(
+    (_HERE / m).read_bytes() for m in ("detect.py", "barlines.py", "layout.py", "prepare.py", "document.py")
+)).hexdigest()[:16]
 
 
 class Document:

@@ -64,6 +64,8 @@ def erase_label(pages: dict[int, np.ndarray], score: Document, staff: int, mode:
     for p in score.pages:
         img = pages[p.number]
         for sy in p.systems:
+            if staff >= len(sy.staves):  # incomplete system
+                continue
             st = sy.staves[staff]
             il = st.interline
             x = st.left

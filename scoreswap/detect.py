@@ -80,7 +80,22 @@ def _staff_pieces(peaks: list[float], il: float) -> list[tuple[float, float]]:
 
 
 def find_staves(ink: np.ndarray) -> tuple[list[Staff], float]:
-    """Staves of every size on the page; returns them and the dominant interline."""
+    """Staves of every size on the page; returns them and the dominant interline.
+
+    Faintly printed or scanned staff lines break into dashes and are missed;
+    if bridging short gaps finds more staves, that result is used. Otherwise
+    the plain one, whose line ends are more exact."""
+    try:
+        plain = _find_staves(ink)
+    except ValueError:
+        plain = None
+    bridged = _find_staves(cv2.morphologyEx(ink, cv2.MORPH_CLOSE, np.ones((1, 9), np.uint8)))
+    if plain is not None and len(plain[0]) >= len(bridged[0]):
+        return plain
+    return bridged
+
+
+def _find_staves(ink: np.ndarray) -> tuple[list[Staff], float]:
     H, W = ink.shape
     hmask = cv2.morphologyEx(ink, cv2.MORPH_OPEN, np.ones((1, max(30, W // 40)), np.uint8))
     sw = W // N_STRIPS
@@ -171,7 +186,8 @@ def _consistent(cluster, il: float):
         b = float(np.median(slopes)) if slopes else 0.0
         a = float(np.median(cs - b * xs))
         resid = np.abs(cs - (a + b * xs))
-    else:
+    else:  # too few strips for a slope (dropped later as too short)
+        b = 0.0
         resid = np.abs(cs - np.median(cs))
     strips = sorted(set(xs))
     step = float(np.min(np.diff(strips))) if len(strips) > 1 else 1.0
