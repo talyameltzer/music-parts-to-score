@@ -27,6 +27,7 @@ from .document import Document
 from .layout import Bar, Staff
 from .barlines import _ink, _without_staff_lines, is_barline
 from .match import Alignment, Fingerprinter, Match, full_distance
+from .cues import header_end
 
 PAD = 2  # pixels kept clear next to the score's barlines
 INK = 160  # grey level below which a pixel is ink
@@ -226,7 +227,8 @@ def _split(score: Document, part: Document, fps: Fingerprinter, fpp: Fingerprint
 
 
 def compose_match(score: Document, part: Document, al: Alignment, m: Match, canvas: dict[int, np.ndarray],
-                  fps: Fingerprinter | None = None, fpp: Fingerprinter | None = None) -> str:
+                  fps: Fingerprinter | None = None, fpp: Fingerprinter | None = None,
+                  cue_bars: set[int] = frozenset()) -> str:
     """Paste one match into the score page canvases. Returns what was done."""
     if not m.part or not m.score:
         return "unmatched"
@@ -234,6 +236,9 @@ def compose_match(score: Document, part: Document, al: Alignment, m: Match, canv
     pb = [al.part_bars[i] for i in m.part]
     if m.kind == "rest":
         return "rest kept"
+    if all(i in cue_bars for i in m.part):
+        _paste_header(score, part, sb[0], pb[0], canvas)
+        return "cue: score's rests kept"
     if len({(b.page, b.system) for b in sb}) > 1 or len({(b.page, b.system) for b in pb}) > 1:
         return "spans lines: skipped"
 
@@ -280,10 +285,37 @@ def compose_match(score: Document, part: Document, al: Alignment, m: Match, canv
     return "pasted"
 
 
-def compose(score: Document, part: Document, al: Alignment) -> tuple[dict[int, np.ndarray], list[str]]:
+def _paste_header(score: Document, part: Document, t0: Bar, p0: Bar, canvas: dict[int, np.ndarray]) -> None:
+    """At a line start, put the part's clef and key over the score's (the
+    bar itself is kept)."""
+    if not t0.line_start:
+        return
+    tst = score.staff(t0)
+    il = tst.interline
+    if not tst.header_stop:
+        return
+    if t0.page not in canvas:
+        canvas[t0.page] = score.image(t0.page).copy()
+    hst, h0, _ = _part_header(part, p0)
+    h1 = header_end(part.image(p0.page), hst, hst.right)
+    space = _space(score, t0)
+    strip = _strip(part, hst, p0.page, h0, h1, space, il)
+    tx0 = tst.left + 0.3 * il
+    tx1 = header_end(score.image(t0.page), tst, t0.x1)
+    # white up to the end of the score's own clef, key and time, so none of
+    # it shows; a wider one (more accidentals) runs into the bar's empty start
+    pad = int(tx1 - tx0) - strip.shape[1]
+    if pad > 0:
+        strip = np.hstack([strip, np.full((strip.shape[0], pad), 255, strip.dtype)])
+    _place(canvas[t0.page], strip, tst, tx0, tx0 + strip.shape[1], space)
+
+
+def compose(score: Document, part: Document, al: Alignment,
+            cue_bars: set[int] = frozenset()) -> tuple[dict[int, np.ndarray], list[str]]:
+    """cue_bars: part bars that are all cue notes: the score's bar is kept."""
     canvas: dict[int, np.ndarray] = {}
     fps, fpp = Fingerprinter(score), Fingerprinter(part)
-    actions = [compose_match(score, part, al, m, canvas, fps, fpp) for m in al.matches]
+    actions = [compose_match(score, part, al, m, canvas, fps, fpp, cue_bars) for m in al.matches]
     for p in score.pages:
         canvas.setdefault(p.number, score.image(p.number))
     return canvas, actions

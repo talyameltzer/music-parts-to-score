@@ -21,6 +21,7 @@ import pymupdf
 
 from .cleanup import erase_label, remove_stamps
 from .compose import compose
+from .cues import remove_cues
 from .document import Document
 from .match import match_part
 from .prepare import TARGET_DPI
@@ -61,6 +62,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--label", choices=["keep", "first-line", "erase"], default="keep",
                     help="instrument name left of the replaced staff: keep it, keep only its first line "
                     "(drops e.g. '(written in C)'), or erase it. Default: keep")
+    ap.add_argument("--keep-cues", action="store_true",
+                    help="don't remove cue notes (other instruments' notes printed small in the part)")
     ap.add_argument("--keep-stamps", action="store_true",
                     help="don't remove marks repeated in a corner of most pages (scanner-app watermarks)")
     args = ap.parse_args(argv)
@@ -83,8 +86,13 @@ def main(argv: list[str] | None = None) -> int:
           + ("" if args.staff else f" (fit: " + ", ".join(f"{r.staff + 1}={r.mean_cost:.2f}" for r in ranked) + ")"))
     print(f"  {len(al.score_bars)} score bars, {len(al.part_bars)} part bars, {len(al.doubtful)} doubtful matches")
 
+    cue_bars: set[int] = set()
+    if not args.keep_cues:
+        cues = remove_cues(part, score, al)
+        cue_bars = cues.bars
+        print(f"  cue notes: {len(cues.bars)} bar(s) of cue kept as the score's rests, {cues.groups} group(s) erased")
     print("composing...")
-    pages, actions = compose(score, part, al)
+    pages, actions = compose(score, part, al, cue_bars)
     if args.label != "keep":
         print(f"  label: {erase_label(pages, score, al.staff, args.label)} line(s) erased")
     if not args.keep_stamps:
@@ -114,6 +122,8 @@ def options(args: argparse.Namespace) -> list[str]:
         out += ["--label", args.label]
     if args.keep_stamps:
         out.append("--keep-stamps")
+    if args.keep_cues:
+        out.append("--keep-cues")
     return out
 
 

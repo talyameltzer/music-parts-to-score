@@ -42,6 +42,7 @@ Options:
 | `--staves N` | staves per score system. Default: detected |
 | `--work DIR` | folder for intermediate files (cached; reruns are faster). Default: `OUT_work` next to the output |
 | `--label MODE` | the instrument name left of the replaced staff: `keep` (default), `first-line` (keep the name, drop lines under it such as "(écrit en ut)" / "in C"), or `erase` |
+| `--keep-cues` | by default, cue notes (another instrument's notes printed small in the part, e.g. "Clv.", "Fl.") are removed: see *How it works*; this keeps them |
 | `--keep-stamps` | by default, marks repeated at the same place in a corner of most pages (a scanning app's watermark) are removed; this keeps them |
 
 ## How it works
@@ -57,17 +58,24 @@ Options:
    allows a split or merged bar (a detection mistake on either side) and
    multi-bar rests in the part (one part bar covering several empty score
    bars).
-4. **compose**: warp each part bar so its staff lines land on the score
+4. **cues**: if the part prints cue notes with clearly smaller heads (a
+   separate group in the part's head sizes; parts without one are left
+   alone), a part bar of cue notes only, over a score bar of rests, keeps
+   the score's bar (its rests), with the part's clef and key at a line
+   start. In a bar the player also plays, the cue groups are erased, with
+   their accidentals, dots and slurs; small notes right before a normal note
+   (grace notes), or where the score's staff has notes, stay.
+5. **compose**: warp each part bar so its staff lines land on the score
    staff's lines, stretch it to the score bar's width, and paste it, along
    with what's above and below the staff up to halfway to the neighbouring
    staves. At a score line start, the part's clef and key signature go in front.
    Rest bars are left alone.
-5. **clean up**: optionally the replaced staff's label (`--label`), and
+6. **clean up**: optionally the replaced staff's label (`--label`), and
    repeated corner marks. Only marks away from the music are touched.
-6. **review**: the HTML page described above.
+7. **review**: the HTML page described above.
 
 Code: `scoreswap/` (`prepare`, `detect`, `barlines`, `layout`, `document`,
-`match`, `compose`, `review`, `cli`). `scoreswap/audiveris.py` can read
+`match`, `cues`, `compose`, `review`, `cli`). `scoreswap/audiveris.py` can read
 layout from an [Audiveris](https://github.com/Audiveris/audiveris) project
 instead (not used by default). `scoreswap/notation/` is an earlier experiment:
 OMR into editable MusicXML via Audiveris (optional extra: `pip install -e .[notation]`).
@@ -112,7 +120,8 @@ preferred), add the last check run to the accepted results:
   (up to two staff sizes per page).
 - Every score system must show the part's staff (no "hidden empty staves").
 - Text near the part's staff (tempo marks, rehearsal letters, cue names)
-  comes along with the bar.
+  comes along with the bar: a cue's name ("Clv.") stays when its notes are
+  removed. A cue printed at normal size isn't recognised as one.
 - Slurs and ties are cut where bars meet.
 - Where a barline was missed or invented in one of the documents, a bar or
   two around it can be misplaced. These places are listed in the review page.
