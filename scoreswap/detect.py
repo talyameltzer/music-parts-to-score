@@ -140,6 +140,11 @@ def _staves_of_size(ink: np.ndarray, strips: list[list[float]], sw: int, il: flo
             clusters.append([p])
     tracks = []
     for cl in clusters:
+        # a beam lying on an outer line can make a strip's 5 lines one beam
+        # edge short: such a piece has the wrong height, and interpolating
+        # through it would put the lines off the ink
+        heights = np.array([p[2] - p[1] for p in cl])
+        cl = [p for p, h in zip(cl, heights) if abs(h - np.median(heights)) <= 0.3 * il]
         t = _consistent(cl, il)
         if len({p[0] for p in t}) >= 3:
             tracks.append(t)
