@@ -86,13 +86,12 @@ def main(argv: list[str] | None = None) -> int:
           + ("" if args.staff else f" (fit: " + ", ".join(f"{r.staff + 1}={r.mean_cost:.2f}" for r in ranked) + ")"))
     print(f"  {len(al.score_bars)} score bars, {len(al.part_bars)} part bars, {len(al.doubtful)} doubtful matches")
 
-    cue_bars: set[int] = set()
+    cues = None
     if not args.keep_cues:
         cues = remove_cues(part, score, al)
-        cue_bars = cues.bars
-        print(f"  cue notes: {len(cues.bars)} bar(s) of cue kept as the score's rests, {cues.groups} group(s) erased")
+        print(f"  cue notes: {len(cues.bars)} bar(s) of cue kept as the score's rests, {cues.groups} group(s) erased, the score's rests put in their place")
     print("composing...")
-    pages, actions = compose(score, part, al, cue_bars)
+    pages, actions = compose(score, part, al, cues)
     if args.label != "keep":
         print(f"  label: {erase_label(pages, score, al.staff, args.label)} line(s) erased")
     if not args.keep_stamps:

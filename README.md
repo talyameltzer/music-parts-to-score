@@ -63,8 +63,10 @@ Options:
    alone), a part bar of cue notes only, over a score bar of rests, keeps
    the score's bar (its rests), with the part's clef and key at a line
    start. In a bar the player also plays, the cue groups are erased, with
-   their accidentals, dots and slurs; small notes right before a normal note
-   (grace notes), or where the score's staff has notes, stay.
+   their accidentals, dots and slurs, and the score's own rests at that place
+   in the bar are put in, so you still see when to come in; grace-note-sized
+   notes right before a normal note, or notes where the score's staff has
+   notes, stay.
 5. **compose**: warp each part bar so its staff lines land on the score
    staff's lines, stretch it to the score bar's width, and paste it, along
    with what's above and below the staff up to halfway to the neighbouring
@@ -121,7 +123,8 @@ preferred), add the last check run to the accepted results:
 - Every score system must show the part's staff (no "hidden empty staves").
 - Text near the part's staff (tempo marks, rehearsal letters, cue names)
   comes along with the bar: a cue's name ("Clv.") stays when its notes are
-  removed. A cue printed at normal size isn't recognised as one.
+  removed. A cue printed at normal size isn't recognised as one. A score rest
+  is only put in where the pasted part left the spot empty.
 - Slurs and ties are cut where bars meet.
 - Where a barline was missed or invented in one of the documents, a bar or
   two around it can be misplaced. These places are listed in the review page.

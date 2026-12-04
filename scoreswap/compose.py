@@ -27,7 +27,7 @@ from .document import Document
 from .layout import Bar, Staff
 from .barlines import _ink, _without_staff_lines, is_barline
 from .match import Alignment, Fingerprinter, Match, full_distance
-from .cues import header_end
+from .cues import Cues, _line_mask, header_end, score_rests
 
 PAD = 2  # pixels kept clear next to the score's barlines
 INK = 160  # grey level below which a pixel is ink
@@ -228,8 +228,10 @@ def _split(score: Document, part: Document, fps: Fingerprinter, fpp: Fingerprint
 
 def compose_match(score: Document, part: Document, al: Alignment, m: Match, canvas: dict[int, np.ndarray],
                   fps: Fingerprinter | None = None, fpp: Fingerprinter | None = None,
-                  cue_bars: set[int] = frozenset()) -> str:
+                  cues: Cues | None = None) -> str:
     """Paste one match into the score page canvases. Returns what was done."""
+    cue_bars = cues.bars if cues else set()
+    spans = [s for i in m.part for s in (cues.spans.get(i, []) if cues else [])]
     if not m.part or not m.score:
         return "unmatched"
     sb = [al.score_bars[j] for j in m.score]
@@ -277,12 +279,59 @@ def compose_match(score: Document, part: Document, al: Alignment, m: Match, canv
                 seg = pieces + seg
             strip = np.hstack(seg) if len(seg) > 1 else seg[0]
             _place(canvas[t0.page], strip, tst, tx0 if i == 0 else b.x0, b.x1, space)
+            hw = sum(q.shape[1] for q in seg[:-1])
+            _put_rests(canvas[t0.page], score, t0.page, tst, spans, bounds[i], bounds[i + 1],
+                       tx0 if i == 0 else b.x0, b.x1, hw, strip.shape[1], pst.interline)
         return "pasted (split)"
 
     pieces.append(_strip(part, pst, pb[0].page, p_x0, p_x1, space, il))
     strip = np.hstack(pieces) if len(pieces) > 1 else pieces[0]
     _place(canvas[t0.page], strip, tst, tx0, t1.x1, space)
+    _put_rests(canvas[t0.page], score, t0.page, tst, spans, p_x0, p_x1, tx0, t1.x1,
+               strip.shape[1] - pieces[-1].shape[1], strip.shape[1], pst.interline)
     return "pasted"
+
+
+def _put_rests(page_img: np.ndarray, score: Document, page: int, tst: Staff, spans: list[tuple[float, float]],
+               p_x0: float, p_x1: float, tx0: float, tx1: float, hw: int, w: int, p_il: float) -> None:
+    """Where cue notes were erased from the part (spans, part x), put back
+    the score's own rests found at the same place in the bar, if the pasted
+    part left that spot empty."""
+    il = tst.interline
+    f = (tx1 - tx0) / max(1, w)  # strip pixels to score pixels
+    lo = tx0 + hw * f + PAD  # after a pasted clef and key
+    hi = tx1 - PAD
+    lines = None
+    for a, b in spans:
+        a, b = max(a, p_x0), min(b, p_x1)
+        if b <= a:
+            continue
+        sa = tx0 + (hw + (a - p_x0) * il / p_il) * f
+        sb = tx0 + (hw + (b - p_x0) * il / p_il) * f
+        # rests and the cue's notes needn't stand at quite the same place
+        found = score_rests(score, page, tst, lo, hi, sa - 1.5 * il, sb + 1.5 * il)
+        if not found:
+            continue
+        if lines is None:
+            ink = (page_img < INK).astype(np.uint8)
+            lines = cv2.dilate(_line_mask(page_img.shape, tst, ink), np.ones((5, 1), np.uint8)) > 0
+        orig = score.image(page)
+        m = max(2, int(0.25 * il))
+        for y, x, mask in found:
+            hh, ww = mask.shape
+            ya, yb, xa, xb = max(0, y - m), y + hh + m, max(0, x - m), x + ww + m
+            # the part has something there (a speck left by the erasing doesn't count)
+            there = ((page_img[ya:yb, xa:xb] < INK) & ~lines[ya:yb, xa:xb]).astype(np.uint8)
+            n, _, st_, _ = cv2.connectedComponentsWithStats(there)
+            if any(st_[k, cv2.CC_STAT_AREA] >= 0.1 * il * il for k in range(1, n)):
+                continue
+            # with the rest's grey rim
+            put = np.pad(mask, 1).astype(np.uint8)
+            put = cv2.dilate(put, np.ones((3, 3), np.uint8)) > 0
+            ya, xa = y - 1, x - 1
+            region = page_img[ya:ya + hh + 2, xa:xa + ww + 2]
+            src = orig[ya:ya + hh + 2, xa:xa + ww + 2]
+            region[put] = np.minimum(region[put], src[put])
 
 
 def _paste_header(score: Document, part: Document, t0: Bar, p0: Bar, canvas: dict[int, np.ndarray]) -> None:
@@ -311,11 +360,12 @@ def _paste_header(score: Document, part: Document, t0: Bar, p0: Bar, canvas: dic
 
 
 def compose(score: Document, part: Document, al: Alignment,
-            cue_bars: set[int] = frozenset()) -> tuple[dict[int, np.ndarray], list[str]]:
-    """cue_bars: part bars that are all cue notes: the score's bar is kept."""
+            cues: Cues | None = None) -> tuple[dict[int, np.ndarray], list[str]]:
+    """cues: from remove_cues: bars that are all cue notes keep the score's
+    bar; where cue notes were erased, the score's rests are put in."""
     canvas: dict[int, np.ndarray] = {}
     fps, fpp = Fingerprinter(score), Fingerprinter(part)
-    actions = [compose_match(score, part, al, m, canvas, fps, fpp, cue_bars) for m in al.matches]
+    actions = [compose_match(score, part, al, m, canvas, fps, fpp, cues) for m in al.matches]
     for p in score.pages:
         canvas.setdefault(p.number, score.image(p.number))
     return canvas, actions

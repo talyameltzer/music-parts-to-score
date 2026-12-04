@@ -14,14 +14,16 @@ of their area; a grace note's is smaller still).
 - In a bar where the player also plays, a cue group (a connected shape:
   notes with their stems and beam, all heads small) is erased, with the
   small shapes that belong to it: its accidentals, dots and slurs. The
-  part's own grace notes are small too, so a group is kept when a normal
-  note follows right after it, or when the score's staff has notes at the
-  same place in the bar.
+  part's own grace notes are smaller still, so a group of those is kept
+  when a normal note follows right after it; any group is kept when the
+  score's staff has notes at the same place in the bar. Where a group was
+  erased, the score's rests at that place are put in (see score_rests), so
+  the bar still shows when the player comes in.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import cv2
 import numpy as np
@@ -163,6 +165,7 @@ def _score_x(al: Alignment, part: Document, score: Document, bar_index: int, x: 
 class Cues:
     bars: set[int]  # part bars that are all cue, over a score bar of rests: keep the score's
     groups: int  # cue groups erased in bars the player shares with the cue
+    spans: dict[int, list[tuple[float, float]]] = field(default_factory=dict)  # part bar: erased x ranges
 
 
 @dataclass
@@ -290,12 +293,14 @@ def _band(score: Document, page: int, st: Staff, x: float) -> tuple[int, int]:
     return int(up), int(down)
 
 
-def remove_cues(part: Document, score: Document, al: Alignment, log: list | None = None) -> Cues:
+def remove_cues(part: Document, score: Document, al: Alignment, log: list | None = None,
+                kept: list | None = None) -> Cues:
     """Find cue bars, and erase cue groups from the other bars of the part's
     page images (in place)."""
     usual = _usual_head(part)
     if not usual:
         return Cues(set(), 0)
+    spans: dict[int, list[tuple[float, float]]] = {}
     score_heads: dict[tuple[int, int], np.ndarray] = {}
 
     def score_has_heads(page: int, st: Staff, x0: float, x1: float, margin: float) -> bool:
@@ -362,8 +367,10 @@ def remove_cues(part: Document, score: Document, al: Alignment, log: list | None
             if not small[i] or large[i]:
                 continue
             g = last_small[i]
-            if ((g.area / (il * il) < GRACE * usual or small[i] == 1)
+            if (g.area / (il * il) < GRACE * usual
                     and any(-0.2 * il <= b.x - (g.x + g.w) <= 3 * il and abs(b.y - g.y) <= 4 * il for b in big)):
+                if kept is not None:
+                    kept.append(("grace", ln.page, tuple(int(v) for v in stats[i][:4]), x0, ln.y0))
                 continue  # a grace note, right before the note it leads to
             bx, by, bw, bh, _ = stats[i]
             k = bar_at(ln, x0 + bx + bw / 2)
@@ -380,8 +387,11 @@ def remove_cues(part: Document, score: Document, al: Alignment, log: list | None
             # positions in a bar differ a little between part and score
             margin = score.staff(sbar).interline
             if score_has_heads(spage, score.staff(sbar), sa, sb_, margin):
+                if kept is not None:
+                    kept.append(("score", ln.page, tuple(int(v) for v in stats[i][:4]), x0, ln.y0))
                 continue  # the player's own notes (grace notes) are there
             cue.append(i)
+            spans.setdefault(k, []).append((x0 + bx, x0 + bx + bw))
             if log is not None:
                 log.append((ln.page, (x0 + bx, ln.y0 + by, bw, bh), spage, (sa, sb_), sbar))
         if not cue:
@@ -431,4 +441,90 @@ def remove_cues(part: Document, score: Document, al: Alignment, log: list | None
                            np.ones((3, 1), np.uint8)) > 0
         sub[(gone > 0) | (rim & ~lines & (sub >= 128))] = 255
         erased += len(cue)
-    return Cues(cue_bars, erased)
+    return Cues(cue_bars, erased, spans)
+
+
+def score_rests(score: Document, page: int, st: Staff, xa: float, xb: float,
+                ca: float, cb: float) -> list[tuple[int, int, np.ndarray]]:
+    """The rests on a score staff between xa and xb (the bar) whose middle
+    is between ca and cb, each with its dot: shapes on the staff with no
+    notehead, no hole (a sharp, a flat), not standing just left of a head
+    (an accidental), not long (a slur, a stem). Each as (y, x, mask) of its
+    box on the page."""
+    img = score.image(page)
+    ink = _ink(img)
+    il = st.interline
+    xm = (xa + xb) / 2
+    y0, y1 = max(0, int(st.y_top(xm) - 1.0 * il)), int(st.y_bottom(xm) + 1.0 * il)
+    x0, x1 = max(0, int(xa)), int(xb)
+    if x1 - x0 < 2:
+        return []
+    band = ink[y0:y1, x0:x1]
+    # staff lines out: near a line, ink only a line's thickness tall (an
+    # uneven scanned line leaves bits that _line_mask misses)
+    near = np.zeros(ink.shape, bool)
+    xs = np.arange(x0, x1 + 1, 4)
+    t = max(2, int(0.3 * il))
+    for line in st.lines:
+        lx, ly = zip(*line)
+        for x, y in zip(xs, np.interp(xs, lx, ly)):
+            near[max(0, int(y) - t):int(y) + t + 1, x:x + 4] = True
+    tall = cv2.morphologyEx(band, cv2.MORPH_OPEN, np.ones((max(3, int(0.45 * il)), 1), np.uint8))
+    shapes = band & ~(near[y0:y1, x0:x1] & (tall == 0))
+    joined = cv2.morphologyEx(shapes, cv2.MORPH_CLOSE, np.ones((2 * t + 3, 1), np.uint8))
+    n, lab, stats, _ = cv2.connectedComponentsWithStats(joined)
+    # heads seen with some room around the range (an accidental's note)
+    wa, wb = max(0, x0 - int(3 * il)), x1 + int(3 * il)
+    heads = [(h.x + wa - x0, h.y, h.w, h.h) for h in _heads(ink[y0:y1, wa:wb], il)]
+    head_mask = np.zeros(lab.shape, bool)
+    for hx, hy, hw, hh in heads:
+        head_mask[max(0, hy):hy + hh, max(0, hx):max(0, hx + hw)] = True
+    with_head = set(np.unique(lab[head_mask]).tolist())
+    rests = []
+    for i in range(1, n):
+        x, y, w, h, area = stats[i]
+        if i in with_head or x == 0 or x + w >= lab.shape[1] or y == 0 or y + h >= lab.shape[0]:
+            continue  # a note, or cut off by the range: not whole
+        if not ca <= x0 + x + w / 2 <= cb:
+            continue
+        # a quarter or eighth rest is tall; a half or whole rest a block
+        if not ((1.0 * il <= h <= 3.6 * il and 0.3 * il <= w <= 1.8 * il and area >= 0.25 * w * h)
+                or (0.3 * il <= h <= 0.8 * il and 0.8 * il <= w <= 1.8 * il and area >= 0.7 * w * h)):
+            continue
+        comp = np.pad((lab[y:y + h, x:x + w] == i).astype(np.uint8), 1)
+        nb, blab = cv2.connectedComponents(1 - comp, connectivity=4)
+        if ((blab > 0) & (blab != blab[0, 0])).sum() >= 0.03 * il * il:
+            continue  # encloses a hole: an accidental
+        # (on the ink with the staff lines, which cut a thin stroke)
+        kh = max(5, int(1.6 * il), int(0.6 * h))
+        strokes = cv2.morphologyEx(np.pad(band[y:y + h, x:x + w], ((kh, kh), (0, 0))), cv2.MORPH_OPEN,
+                                   np.ones((kh, 1), np.uint8))
+        ns, slab = cv2.connectedComponents(strokes)
+        spans = [np.nonzero((slab == k).any(axis=1))[0] for k in range(1, ns)]
+        if any(min(a[-1], b[-1]) - max(a[0], b[0]) >= 0.5 * h
+               for k, a in enumerate(spans) for b in spans[k + 1:]):
+            continue  # two upright strokes side by side: a sharp, a natural
+        if any(0 <= hx - (x + w) <= 2 * il and abs(hy + hh / 2 - (y + h / 2)) <= 1.5 * il
+               for hx, hy, hw, hh in heads):
+            continue  # an accidental before its note
+        rests.append(i)
+    # dots, also one touching a staff line: what a small disc leaves
+    d = max(3, int(0.3 * il)) | 1
+    blobs = cv2.morphologyEx(band, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (d, d)))
+    nd, dlab, dstats, _ = cv2.connectedComponentsWithStats(blobs)
+    out = []
+    for r in rests:
+        rx, ry, rw, rh, _ = stats[r]
+        # with the bits that lay on a staff line (an eighth rest's flag)
+        k = max(3, int(0.35 * il)) | 1
+        m = cv2.dilate((lab == r).astype(np.uint8), np.ones((k, k), np.uint8)).astype(bool) & (band > 0)
+        slack = 0.7 * il if rh < il else 0  # a half rest's dot stands in the space by the line
+        for i in range(1, nd):  # a dotted rest's dot, level with it
+            x, y, w, h, _ = dstats[i]
+            if (0.25 * il <= w <= 0.7 * il and 0.25 * il <= h <= 0.7 * il
+                    and 0.1 * il <= x - (rx + rw) <= 1.5 * il and ry - slack <= y + h / 2 <= ry + rh + slack):
+                m |= cv2.dilate((dlab == i).astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool) & (band > 0)
+        ys, xs_ = np.nonzero(m)
+        ya, yb, xa_, xb_ = ys.min(), ys.max() + 1, xs_.min(), xs_.max() + 1
+        out.append((y0 + ya, x0 + xa_, m[ya:yb, xa_:xb_]))
+    return out
