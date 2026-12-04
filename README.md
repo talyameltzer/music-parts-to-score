@@ -124,7 +124,9 @@ preferred), add the last check run to the accepted results:
 - Text near the part's staff (tempo marks, rehearsal letters, cue names)
   comes along with the bar: a cue's name ("Clv.") stays when its notes are
   removed. A cue printed at normal size isn't recognised as one. A score rest
-  is only put in where the pasted part left the spot empty.
+  is only put in where the pasted part left the spot empty, so some are
+  missing, and a cue note can be left in. Bars where the part had cues need
+  a manual check: do the rests add up to the bar, and is any cue note left?
 - Slurs and ties are cut where bars meet.
 - Where a barline was missed or invented in one of the documents, a bar or
   two around it can be misplaced. These places are listed in the review page.
